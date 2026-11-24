@@ -1,0 +1,102 @@
+[package]
+name = "fluentread-desktop"
+version = "0.0.1"
+description = "FluentRead Desktop - Native Ubuntu translation overlay"
+authors = ["FluentRead Team"]
+license = "MIT"
+repository = "https://github.com/FluentRead/FluentRead"
+edition = "2024"
+rust-version = "1.90"
+
+# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[lib]
+name = "fluentread_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.7.6", features = [] }
+
+[dependencies]
+# Core Tauri
+tauri = { version = "2.12.7", features = ["tray-icon", "devtools"] }
+tauri-plugin-log = "2"
+tauri-plugin-shell = "2"
+tauri-plugin-fs = "2"
+tauri-plugin-opener = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-clipboard-manager = "2"
+# tauri-plugin-global-shortcut = "2"  # Disabled - handled manually
+tauri-plugin-store = "2"
+tauri-plugin-sql = { version = "2", features = ["sqlite"] }
+tauri-plugin-updater = "2"
+tauri-plugin-single-instance = "2"
+tauri-plugin-positioner = "2"
+tauri-plugin-process = "2"
+
+# Async & Serialization
+tokio = { version = "1.40", features = ["full"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+serde_with = "3.0"
+
+# HTTP Client
+reqwest = { version = "0.12", features = ["json", "rustls-tls", "stream", "cookies", "gzip", "brotli"] }
+
+# System Integration
+tauri-plugin-http = "2"
+directories = "5.0"
+notify = "6.1"
+
+# Window Management
+tauri-plugin-window-state = "2"
+
+# Image Processing
+image = "0.25"
+base64 = { version = "0.22", features = ["std"] }
+
+# Error Handling
+anyhow = "1.0"
+thiserror = "1.0"
+
+# Logging
+log = "0.4"
+
+# UUID & DateTime
+uuid = { version = "1.0", features = ["v4", "serde"] }
+chrono = { version = "0.4", features = ["serde"] }
+
+# SQL
+sqlx = { version = "0.8", features = ["sqlite", "runtime-tokio", "chrono", "uuid", "json"] }
+
+# Tracing
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+
+# Platform-specific (Linux)
+# Using external tools (grim/slurp/maim/xclip/wl-paste) instead of GTK
+# to avoid GTK 3/4 symbol conflicts
+#[cfg(target_os = "linux")]
+libc = "0.2"
+
+# AT-SPI for accessibility text extraction
+#[cfg(target_os = "linux")]
+atspi = "0.6"
+
+# Command availability checking
+which = "6.0"
+
+# zbus for DBus communication (needed for AT-SPI GetApplications call)
+zbus = { version = "3.6", features = ["tokio"] }
+
+# Global hotkeys (cross-platform, no Tauri plugin dependency)
+global-hotkey = "0.10"
+
+# OCR (optional - will be implemented via external tools or WASM)
+# tesseract = "0.7"  # Requires system tesseract library
+
+[profile.release]
+strip = true
+lto = true
+codegen-units = 1
+panic = "abort"

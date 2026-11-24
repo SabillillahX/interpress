@@ -1,0 +1,11 @@
+[Desktop Entry]
+Name=FluentRead
+Comment=Native Ubuntu translation overlay
+Exec=fluentread-desktop
+Icon=fluentread-desktop
+Terminal=false
+Type=Application
+Categories=Utility;Education;
+StartupNotify=true
+StartupWMClass=fluentread-desktop
+Keywords=translate;translation;ocr;dictionary;language;
