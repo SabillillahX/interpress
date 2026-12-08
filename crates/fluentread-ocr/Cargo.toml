@@ -1,0 +1,29 @@
+# /home/brown-mayers/Documents/kerjaan/FluentRead/crates/fluentread-ocr/Cargo.toml
+# fluentread-ocr - OCR engines (Tesseract first, PaddleOCR via ONNX Runtime later)
+
+[package]
+name = "fluentread-ocr"
+version = { workspace = true }
+edition = { workspace = true }
+license = { workspace = true }
+repository = { workspace = true }
+description = "FluentRead OCR engines"
+
+[dependencies]
+fluentread-core = { path = "../fluentread-core" }
+anyhow = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+image = { version = "0.25", features = ["png", "jpeg"] }
+async-trait = { workspace = true }
+serde = { workspace = true }
+
+[features]
+default = []
+tesseract = []  # Disabled for now due to bindgen/clang-sys conflicts; will enable in Phase 4
+paddleocr = []  # Requires ort, but ort versions are yanked
+
+[dev-dependencies]
+pretty_assertions = { workspace = true }
+tokio = { workspace = true, features = ["full", "macros"] }

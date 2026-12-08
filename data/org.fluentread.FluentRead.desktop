@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=FluentRead
+GenericName=Screen Translator
+Comment=Translate text on screen with a single click
+Exec=fluentread
+Icon=fluentread
+Terminal=false
+Categories=Utility;Accessibility;Education;
+StartupNotify=true
+StartupWMClass=org.fluentread.FluentRead
+DBusActivatable=true
+Keywords=translate;translation;ocr;screen;language;
+X-GNOME-UsesNotifications=true
+X-GNOME-SingleWindow=false

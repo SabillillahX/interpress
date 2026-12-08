@@ -1,0 +1,208 @@
+/* /home/brown-mayers/Documents/kerjaan/FluentRead/data/style.css */
+/* FluentRead Desktop - Custom Styles */
+
+/* Floating Button */
+.fluentread-floating-button {
+    min-width: 48px;
+    min-height: 48px;
+    border-radius: 24px;
+    background-color: @accent_bg_color;
+    color: @accent_fg_color;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+    transition: all 150ms ease;
+}
+
+.fluentread-floating-button:hover {
+    background-color: @accent_bg_color;
+    box-shadow: 0 6px 16px rgba(0, 0, 0, 0.4);
+    transform: scale(1.05);
+}
+
+.fluentread-floating-button:active {
+    transform: scale(0.95);
+}
+
+.fluentread-floating-button.live-active {
+    background-color: @success_color;
+    animation: pulse 2s infinite;
+}
+
+@keyframes pulse {
+    0% { box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3); }
+    50% { box-shadow: 0 4px 20px @success_color; }
+    100% { box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3); }
+}
+
+/* Popup */
+.fluentread-popup {
+    background-color: @window_bg_color;
+    border: 1px solid @borders;
+    border-radius: 12px;
+    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.2);
+}
+
+.fluentread-popup-content {
+    background-color: transparent;
+}
+
+/* Translation Items */
+.fluentread-translation-item {
+    background-color: @card_bg_color;
+    border-radius: 8px;
+    padding: 12px;
+    border: 1px solid @borders;
+}
+
+.fluentread-original-text {
+    font-family: monospace;
+    font-size: 0.9em;
+    color: @fg_color;
+}
+
+.fluentread-translated-text {
+    font-size: 1em;
+    color: @accent_color;
+    font-weight: 500;
+}
+
+.fluentread-language-badge {
+    background-color: @accent_bg_color;
+    color: @accent_fg_color;
+    padding: 2px 8px;
+    border-radius: 4px;
+    font-size: 0.75em;
+}
+
+/* Vocabulary */
+.vocabulary-list {
+    background-color: transparent;
+}
+
+.vocab-word {
+    font-weight: 600;
+    font-size: 1.1em;
+}
+
+.vocab-translation {
+    color: @accent_color;
+    font-size: 1em;
+}
+
+/* History */
+.history-list {
+    background-color: transparent;
+}
+
+.history-time {
+    color: @dim_label_color;
+}
+
+.history-lang {
+    color: @accent_color;
+}
+
+.history-provider {
+    color: @dim_label_color;
+}
+
+.history-original {
+    font-family: monospace;
+    font-size: 0.9em;
+    color: @fg_color;
+}
+
+.history-translated {
+    color: @accent_color;
+    font-weight: 500;
+}
+
+/* Search Entry */
+.search-entry {
+    min-width: 300px;
+    border-radius: 20px;
+    padding: 6px 16px;
+}
+
+/* Selection Overlay */
+.fluentread-selection-overlay {
+    background-color: rgba(0, 0, 0, 0.3);
+}
+
+/* Settings */
+.preferences-page {
+    padding: 16px;
+}
+
+.preferences-group {
+    margin-bottom: 16px;
+}
+
+/* Custom scrollbar */
+scrollbar {
+    min-width: 8px;
+    min-height: 8px;
+}
+
+scrollbar slider {
+    min-width: 8px;
+    min-height: 8px;
+    border-radius: 4px;
+    background-color: alpha(@fg_color, 0.3);
+    margin: 2px;
+}
+
+scrollbar slider:hover {
+    background-color: alpha(@fg_color, 0.5);
+}
+
+scrollbar trough {
+    background-color: transparent;
+}
+
+/* ActionRow customizations */
+fluentread-translation-item actionrow {
+    margin: 0;
+    padding: 0;
+}
+
+fluentread-translation-item actionrow > box {
+    margin: 0;
+}
+
+/* HeaderBar */
+fluentread-popup headerbar {
+    background-color: @headerbar_bg_color;
+    border-bottom: 1px solid @borders;
+    border-radius: 12px 12px 0 0;
+}
+
+/* Card */
+card {
+    background-color: @card_bg_color;
+    border: 1px solid @borders;
+    border-radius: 8px;
+}
+
+/* Button variations */
+button.flat {
+    padding: 6px 12px;
+}
+
+button.suggested-action {
+    background-color: @accent_bg_color;
+    color: @accent_fg_color;
+}
+
+button.destructive-action {
+    background-color: @error_color;
+    color: white;
+}
+
+/* ExpanderRow */
+expanderrow {
+    margin-bottom: 8px;
+}
+
+expanderrow > listbox {
+    margin-top: 8px;
+}

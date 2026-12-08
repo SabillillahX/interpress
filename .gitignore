@@ -99,3 +99,12 @@ web-ext.config.ts
 *.sln
 *.sw?
 .continue/
+
+# Agentic AI
+AGENTS.md
+backup-AGENTS.md
+CHANGELOG.md
+instruction-model.md
+PERMISSIONS.md
+PRIVACY.md
+SYSTEM_REQUIREMENTS.md

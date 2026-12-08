@@ -1,0 +1,11 @@
+{
+  "uuid": "fluentread@fluentread.org",
+  "name": "FluentRead Shell Integration",
+  "description": "Helper extension for FluentRead: overlay pinning, pointer position, window geometry, focus signals",
+  "version": 1,
+  "shell-version": ["46", "47", "48", "49", "50"],
+  "url": "https://github.com/fluentread/fluentread",
+  "original-authors": "FluentRead Team",
+  "license": "MIT",
+  "gettext-domain": "fluentread-shell"
+}

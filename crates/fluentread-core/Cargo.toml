@@ -1,0 +1,41 @@
+# /home/brown-mayers/Documents/kerjaan/FluentRead/crates/fluentread-core/Cargo.toml
+# fluentread-core - Pure logic, no GTK/D-Bus: text-block merging, language handling,
+# chunking, cache keys, shortcut model, and platform TRAITS (ports)
+
+[package]
+name = "fluentread-core"
+version = { workspace = true }
+edition = { workspace = true }
+license = { workspace = true }
+repository = { workspace = true }
+description = "FluentRead core logic and platform traits"
+
+[dependencies]
+thiserror = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+toml = { workspace = true }
+tracing = { workspace = true }
+tokio = { workspace = true }
+uuid = { workspace = true }
+
+# Platform-independent dependencies only
+parking_lot = "0.12"
+async-trait = "0.1"
+smallvec = "1.0"
+indexmap = "2.0"
+directories = { workspace = true }
+rusqlite = { workspace = true, optional = true }
+oo7 = { workspace = true, optional = true }
+
+[features]
+default = []
+rusqlite = ["dep:rusqlite"]
+oo7 = ["dep:oo7"]
+
+[dev-dependencies]
+pretty_assertions = { workspace = true }
+tokio = { workspace = true, features = ["full", "macros"] }
+
+[lints]
+workspace = true

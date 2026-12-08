@@ -1,0 +1,28 @@
+# /home/brown-mayers/Documents/kerjaan/FluentRead/crates/fluentread-live/Cargo.toml
+# fluentread-live - Live translation loop
+
+[package]
+name = "fluentread-live"
+version = { workspace = true }
+edition = { workspace = true }
+license = { workspace = true }
+repository = { workspace = true }
+description = "FluentRead live translation pipeline"
+
+[dependencies]
+fluentread-core = { path = "../fluentread-core" }
+fluentread-services = { path = "../fluentread-services" }
+fluentread-ocr = { path = "../fluentread-ocr" }
+fluentread-platform = { path = "../fluentread-platform" }
+anyhow = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+async-trait = { workspace = true }
+futures = { workspace = true }
+parking_lot = { workspace = true }
+
+[dev-dependencies]
+pretty_assertions = { workspace = true }
+tokio = { workspace = true, features = ["full", "macros"] }
+mockall = { workspace = true }

@@ -1,0 +1,72 @@
+# /home/brown-mayers/Documents/kerjaan/FluentRead/Cargo.toml
+# FluentRead Desktop - Cargo Workspace
+# Pure native Rust + GTK4 application for Ubuntu GNOME Wayland
+
+[workspace]
+resolver = "2"
+members = [
+    "crates/fluentread-core",
+    "crates/fluentread-providers",
+    "crates/fluentread-services",
+    "crates/fluentread-platform",
+    "crates/fluentread-app",
+]
+exclude = [
+    "crates/fluentread-ocr",
+    "crates/fluentread-live",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/fluentread/fluentread"
+description = "FluentRead Desktop - Native translation overlay for Ubuntu GNOME Wayland"
+
+[workspace.dependencies]
+# Core dependencies
+anyhow = "1.0"
+thiserror = "1.0"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+toml = "0.8"
+tracing = "0.1"
+tokio = { version = "1.40", features = ["full", "macros"] }
+uuid = { version = "1.0", features = ["v4", "serde"] }
+async-trait = "0.1"
+futures = "0.3"
+
+# Platform dependencies (used by fluentread-platform and fluentread-app)
+gtk4 = { version = "0.10", features = ["v4_10"] }
+libadwaita = { version = "0.8", features = ["v1_4"] }
+glib = { version = "0.19", features = ["v2_78"] }
+gio = { version = "0.19", features = ["v2_78"] }
+gdk4 = { version = "0.10", features = ["v4_10"] }
+ashpd = { version = "0.13", features = ["screencast", "screenshot", "global_shortcuts"] }
+zbus = { version = "5.19", features = ["tokio"] }
+zvariant = "5.0"
+atspi = { version = "0.30", features = ["connection", "p2p", "proxies"] }
+ksni = "0.3"
+oo7 = "0.7"
+directories = "5.0"
+rusqlite = { version = "0.31", features = ["bundled", "modern_sqlite"] }
+reqwest = { version = "0.12", features = ["rustls-tls", "json", "stream"] }
+image = "0.25"
+
+# Development dependencies
+tempfile = "3.0"
+pretty_assertions = "1.0"
+mockall = "0.12"
+parking_lot = "0.12"
+
+[workspace.lints.rust]
+unused_crate_dependencies = "warn"
+unused_imports = "warn"
+dead_code = "warn"
+
+[workspace.lints.clippy]
+all = "warn"
+pedantic = "warn"
+nursery = "warn"
+cargo = "warn"
+

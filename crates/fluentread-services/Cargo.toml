@@ -1,0 +1,33 @@
+# /home/brown-mayers/Documents/kerjaan/FluentRead/crates/fluentread-services/Cargo.toml
+# fluentread-services - Broker, cache, config, history, vocabulary, sync
+
+[package]
+name = "fluentread-services"
+version = { workspace = true }
+edition = { workspace = true }
+license = { workspace = true }
+repository = { workspace = true }
+description = "FluentRead services: broker, cache, history, vocabulary"
+
+[dependencies]
+fluentread-core = { path = "../fluentread-core", features = ["rusqlite", "oo7"] }
+fluentread-providers = { path = "../fluentread-providers" }
+thiserror = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+rusqlite = { workspace = true }
+directories = { workspace = true }
+oo7 = { workspace = true }
+async-trait = { workspace = true }
+parking_lot = "0.12"
+toml = { workspace = true }
+
+[dev-dependencies]
+pretty_assertions = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["full", "macros"] }
+
+[lints]
+workspace = true

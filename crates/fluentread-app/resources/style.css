@@ -1,0 +1,69 @@
+/* FluentRead GTK4 Styles */
+
+/* Text view styling */
+textview {
+    background-color: @theme_bg_color;
+    color: @theme_fg_color;
+    border-radius: 8px;
+    border: 1px solid @borders;
+}
+
+textview:focus {
+    border-color: @accent_color;
+    box-shadow: 0 0 0 2px alpha(@accent_color, 0.2);
+}
+
+/* Scrolled window */
+scrolledwindow {
+    background-color: transparent;
+}
+
+/* Button styling */
+button.suggested-action {
+    background-color: @accent_bg_color;
+    color: @accent_fg_color;
+}
+
+button.destructive-action {
+    background-color: @error_bg_color;
+    color: @error_fg_color;
+}
+
+/* Status label */
+#status_label {
+    color: @dim_label_color;
+    font-size: 0.875rem;
+}
+
+/* Heading labels */
+.heading {
+    font-weight: bold;
+    font-size: 1rem;
+    color: @theme_fg_color;
+}
+
+/* Spinner */
+spinner {
+    color: @accent_color;
+}
+
+/* Combo box */
+comboboxtext {
+    min-width: 200px;
+}
+
+/* Entry */
+entry {
+    min-width: 300px;
+}
+
+/* Preferences page */
+preferencespage {
+    margin-top: 12px;
+}
+
+/* Action row */
+actionrow {
+    margin-top: 6px;
+    margin-bottom: 6px;
+}

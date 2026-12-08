@@ -1,0 +1,29 @@
+# /home/brown-mayers/Documents/kerjaan/FluentRead/crates/fluentread-providers/Cargo.toml
+# fluentread-providers - Translation providers (Google, DeepL, Microsoft, DeepLX, MyMemory...)
+
+[package]
+name = "fluentread-providers"
+version = { workspace = true }
+edition = { workspace = true }
+license = { workspace = true }
+repository = { workspace = true }
+description = "FluentRead translation providers"
+
+[dependencies]
+fluentread-core = { path = "../fluentread-core" }
+thiserror = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+reqwest = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+async-trait = { workspace = true }
+
+[dev-dependencies]
+pretty_assertions = { workspace = true }
+mockall = { workspace = true }
+tokio = { workspace = true, features = ["full", "macros"] }
+wiremock = "0.6"
+
+[lints]
+workspace = true

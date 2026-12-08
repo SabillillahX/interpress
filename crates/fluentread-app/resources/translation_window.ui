@@ -1,0 +1,196 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<interface>
+  <requires lib="gtk4" version="4.10"/>
+  <requires lib="libadwaita" version="1.4"/>
+
+  <object class="AdwWindow" id="translation_window">
+    <property name="title">FluentRead</property>
+    <property name="default-width">800</property>
+    <property name="default-height">600</property>
+    <property name="icon-name">org.fluentread.FluentRead</property>
+
+    <child>
+      <object class="AdwToolbarView">
+        <property name="vexpand">True</property>
+        <property name="hexpand">True</property>
+
+        <child>
+          <object class="AdwHeaderBar">
+            <property name="title-widget">
+              <object class="AdwWindowTitle">
+                <property name="title">FluentRead</property>
+                <property name="subtitle">Translation</property>
+              </object>
+            </property>
+            <child type="start">
+              <object class="GtkButton" id="settings_button">
+                <property name="icon-name">preferences-symbolic</property>
+                <property name="tooltip-text">Settings</property>
+                <property name="action-name">app.settings</property>
+              </object>
+            </child>
+          </object>
+        </child>
+
+        <child>
+          <object class="GtkBox">
+            <property name="orientation">vertical</property>
+            <property name="spacing">12</property>
+            <property name="margin-top">12</property>
+            <property name="margin-bottom">12</property>
+            <property name="margin-start">12</property>
+            <property name="margin-end">12</property>
+
+            <!-- Source Language Row -->
+            <child>
+              <object class="AdwActionRow" id="source_lang_row">
+                <property name="title">Source Language</property>
+                <property name="activatable">False</property>
+                <child>
+                  <object class="GtkComboBoxText" id="source_lang_combo"/>
+                </child>
+                <property name="use-underline">True</property>
+              </object>
+            </child>
+
+            <!-- Target Language Row -->
+            <child>
+              <object class="AdwActionRow" id="target_lang_row">
+                <property name="title">Target Language</property>
+                <property name="activatable">False</property>
+                <child>
+                  <object class="GtkComboBoxText" id="target_lang_combo"/>
+                </child>
+              </object>
+            </child>
+
+            <!-- Provider Row -->
+            <child>
+              <object class="AdwActionRow" id="provider_row">
+                <property name="title">Provider</property>
+                <property name="activatable">False</property>
+                <child>
+                  <object class="GtkComboBoxText" id="provider_combo"/>
+                </child>
+              </object>
+            </child>
+
+            <!-- Source Text Area -->
+            <child>
+              <object class="GtkBox">
+                <property name="orientation">vertical</property>
+                <property name="spacing">6</property>
+                <child>
+                  <object class="GtkLabel">
+                    <property name="label">Source Text</property>
+                    <property name="xalign">0</property>
+                    <property name="css-classes">["heading"]</property>
+                  </object>
+                </child>
+                <child>
+                  <object class="GtkScrolledWindow">
+                    <property name="vexpand">True</property>
+                    <property name="hexpand">True</property>
+                    <property name="height-request">200</property>
+                    <child>
+                      <object class="GtkTextView" id="source_text_view">
+                        <property name="left-margin">8</property>
+                        <property name="right-margin">8</property>
+                        <property name="top-margin">8</property>
+                        <property name="bottom-margin">8</property>
+                      </object>
+                    </child>
+                  </object>
+                </child>
+              </object>
+            </child>
+
+            <!-- Action Buttons -->
+            <child>
+              <object class="GtkBox">
+                <property name="orientation">horizontal</property>
+                <property name="spacing">6</property>
+                <property name="halign">end</property>
+                <child>
+                  <object class="GtkButton" id="clear_button">
+                    <property name="label">Clear</property>
+                    <property name="css-classes">["destructive-action"]</property>
+                  </object>
+                </child>
+                <child>
+                  <object class="GtkButton" id="translate_button">
+                    <property name="label">Translate</property>
+                    <property name="css-classes">["suggested-action"]</property>
+                  </object>
+                </child>
+              </object>
+            </child>
+
+            <!-- Status and Spinner -->
+            <child>
+              <object class="GtkBox">
+                <property name="orientation">horizontal</property>
+                <property name="spacing">6</property>
+                <child>
+                  <object class="GtkSpinner" id="spinner"/>
+                </child>
+                <child>
+                  <object class="GtkLabel" id="status_label">
+                    <property name="label">Ready</property>
+                    <property name="xalign">0</property>
+                    <property name="ellipsize">end</property>
+                  </object>
+                </child>
+              </object>
+            </child>
+
+            <!-- Target Text Area -->
+            <child>
+              <object class="GtkBox">
+                <property name="orientation">vertical</property>
+                <property name="spacing">6</property>
+                <child>
+                  <object class="GtkBox">
+                    <property name="orientation">horizontal</property>
+                    <property name="spacing">6</property>
+                    <child>
+                      <object class="GtkLabel">
+                        <property name="label">Translation</property>
+                        <property name="xalign">0</property>
+                        <property name="css-classes">["heading"]</property>
+                      </object>
+                    </child>
+                    <child>
+                      <object class="GtkButton" id="copy_button">
+                        <property name="label">Copy</property>
+                        <property name="icon-name">edit-copy-symbolic</property>
+                        <property name="sensitive">False</property>
+                      </object>
+                    </child>
+                  </object>
+                </child>
+                <child>
+                  <object class="GtkScrolledWindow">
+                    <property name="vexpand">True</property>
+                    <property name="hexpand">True</property>
+                    <property name="height-request">200</property>
+                    <child>
+                      <object class="GtkTextView" id="target_text_view">
+                        <property name="left-margin">8</property>
+                        <property name="right-margin">8</property>
+                        <property name="top-margin">8</property>
+                        <property name="bottom-margin">8</property>
+                        <property name="cursor-visible">False</property>
+                      </object>
+                    </child>
+                  </object>
+                </child>
+              </object>
+            </child>
+
+          </object>
+        </child>
+      </object>
+    </child>
+  </object>
+</interface>

@@ -1,381 +1,1354 @@
-# FluentRead 开发规则
+# FluentRead Desktop --- Agent Development Instructions
 
-## 项目定位
+> **Purpose:** This file is the source of truth for coding agents
+> working on FluentRead Desktop. It defines the immediate product scope,
+> architecture, engineering boundaries, migration policy, implementation
+> workflow, and acceptance criteria.
+>
+> **Current strategic priority:** Build a reliable native Rust + GTK4
+> translation application using the translation providers and translator
+> implementations already present in this repository. Cross-application
+> overlays and advanced GNOME integration are later projects, not
+> prerequisites for the first working native application.
 
-- **FluentRead** 是主要开发目标：一款提供全文双语翻译、划词翻译和多翻译服务支持的浏览器扩展。
-- **FluentRead Desktop (Ubuntu)** 是新增目标：一款在 Ubuntu 桌面原生运行、可在任意应用窗口上层进行划词/全文翻译的桌面应用。
-- 上级工作区仅用于参考。需求未指名其他项目时，一律在本项目实现。
+------------------------------------------------------------------------
 
-## 技术基线
+## 1. Project Direction
 
-### 浏览器扩展 (现有)
-- 保持现有技术栈：WXT 0.21、Vue 3、TypeScript、Element Plus 和 pnpm 12。当前锁文件实际使用 WXT 0.21.5。未经明确升级任务，不按新版文档擅自使用仅在更高版本存在的 API。
-- 遵循 [架构设计](docs/architecture.md) 的单向模块边界：
-  - `entrypoints/`：WXT 文件式入口，只绑定生命周期并组装 `src/app`。
-  - `src/app/`：background/content/popup/options/document/offscreen 的静态 composition root；`userscript/` 是独立发布出口。
-  - `src/features/`：全文、悬浮、划词、输入框、词书、图片、区域、文档和视频等纵向业务。
-  - `src/core/`：翻译候选、快捷键、OCR 等无浏览器副作用的纯算法。
-  - `src/services/`：翻译、缓存、配置等跨 feature 编排。
-  - `src/providers/` 与 `src/platform/`：供应商适配和浏览器/存储/HTTP/offscreen 边界。
-  - `src/shared/` 与 `src/ui/`：无业务语义的小型工具和复用 UI/token。
-- 已删除旧 `entrypoints/utils/` 兼容层；生产代码和测试必须直接使用 `src` 公共路径，不得重新创建入口工具目录或兼容壳。
-- 新功能应复用现有配置、消息、翻译服务和挂载机制，避免另建一套并行状态或通信体系。
-- 内容脚本运行在任意网页中。新增 DOM、样式和事件时使用 FluentRead 专属命名，避免污染宿主页面；卸载、关闭或页面离开时清理监听器、计时器、观察器、挂载节点和未完成请求。
-- 浏览器 API 优先使用项目现有的 `browser`/webextension-polyfill 方式，并同时考虑 Chrome、Edge 和 Firefox 的行为差异。
-- API 密钥、令牌和用户配置只能按现有本地存储方案处理，不写入日志、源码、测试夹具或提交内容。
+FluentRead Desktop is being migrated from an earlier Tauri + Vue
+prototype to a native Linux desktop application.
 
-### Ubuntu 桌面应用 (新增)
-- **技术栈**：Tauri 2.x + Rust + Vue 3 + TypeScript + Element Plus，复用现有 `src/core/`、`src/services/`、`src/providers/`、`src/shared/`、`src/ui/` 纯逻辑层。
-- **架构分层**：
-  - `desktop/` (新增顶层目录)：Tauri 应用入口、Rust 后端、系统集成层
-    - `desktop/src-tauri/`：Rust 后端代码（系统托盘、全局热键、窗口管理、剪贴板、屏幕捕获、OCR 调用、Wayland/X11 适配）
-    - `desktop/src/`：前端 Vue 代码（悬浮翻译窗口、设置界面、词书、历史记录）
-  - 复用层：`src/core/` (纯算法)、`src/services/` (翻译编排)、`src/providers/` (翻译供应商)、`src/shared/` (工具函数)、`src/ui/` (Vue 组件与设计 token)
-  - 平台抽象层：`src/platform/desktop/` (新增) 对应浏览器端的 `src/platform/browser/`、`src/platform/storage/` 等
-- **系统集成能力**：
-  - 全局热键注册（如 `Ctrl+Shift+T` 触发划词翻译）
-  - 系统托盘常驻、右键菜单
-  - 无边框、置顶、穿透点击的悬浮翻译窗口（类似现有 `floating-ball` feature）
-  - 屏幕区域截图 + OCR（复用现有 `image-translation` / `area-translation` 核心逻辑，接入 Tesseract/PaddleOCR）
-  - 剪贴板监听与写入（划词即译、翻译结果复制）
-  - Wayland (GNOME/KDE) 与 X11 双协议支持，使用 `wlr-layer-shell` / `xdg-foreign` / `screencopy` 等协议
-  - 应用间文本提取：Accessibility (AT-SPI) / 选区监听 / 剪贴板轮询
-- **配置与数据存储**：
-  - 复用 `src/services/config` 核心逻辑，后端改用 Tauri `tauri-plugin-store` / `tauri-plugin-sql` (SQLite) / 文件系统
-  - 翻译缓存复用 `src/services/translation/cache`，后端用 SQLite / IndexedDB 兼容层
-  - 统一配置迁移协议，支持从浏览器扩展导入/导出配置
-- **构建与分发**：
-  - `pnpm build:desktop` 构建 `.deb` / `.AppImage` / `.tar.gz`
-  - GitHub Actions 矩阵构建 (ubuntu-latest, ubuntu-22.04, ubuntu-24.04)
-  - 自动更新通过 Tauri updater (GitHub Releases)
+### 1.1 Target technology
 
-## WXT 官方依据
+The intended native application stack is:
 
-- WXT 是 FluentRead 浏览器扩展的开发框架。涉及入口、manifest、构建、浏览器目标、内容脚本、后台脚本、扩展 UI、存储、消息通信或 WXT 配置时，优先查阅官方资料：
-  - 官网与文档：<https://wxt.dev/>
-  - WXT API 参考：<https://wxt.dev/api/reference/wxt/>
-  - 官方示例：<https://wxt.dev/examples.html>
-  - 安装与入门指南：<https://wxt.dev/guide/installation.html>
-  - 官方源码：<https://github.com/wxt-dev/wxt>
-- 官方文档和源码是 WXT 行为的权威依据；参考项目、博客、搜索结果和既有印象只能作为补充。
-- 使用官方文档前先核对 FluentRead 锁定的 WXT 版本。若当前文档描述的是更高版本，应查对应版本的源码、类型定义或变更记录，不能假设 API 向下兼容。
-- 遵循 WXT 的文件式入口和构建约定，优先使用 WXT 提供的 `defineBackground`、`defineContentScript`、配置、manifest 与跨浏览器构建能力，不重复搭建框架已经提供的基础设施。
-- 新增入口或浏览器能力时，同时检查生成的 manifest、所需权限、Chrome/Edge/Firefox 差异，以及 MV2/MV3 生命周期差异。
+-   **Language:** Rust (stable; use the workspace edition already
+    selected unless a deliberate change is approved).
+-   **UI:** GTK4 through `gtk4-rs`.
+-   **GNOME integration and application design:** libadwaita through
+    `libadwaita-rs`.
+-   **Async/networking:** Reuse the existing working implementation
+    where suitable; otherwise use Tokio and `reqwest` with rustls.
+-   **Serialization/configuration:** Reuse existing formats and schema
+    where practical; TOML is the preferred native configuration format
+    if no established format needs to be preserved.
+-   **Persistent data:** SQLite for translation cache and, when
+    implemented, history and vocabulary.
+-   **Credentials:** OS Secret Service/keyring integration. API keys
+    must not be stored in plaintext configuration.
+-   **Build:** Cargo. Ubuntu is the first supported Linux distribution.
 
-## Tauri 官方依据 (桌面应用新增)
+The final desktop application must not depend on Tauri, Electron, a
+WebView, Node.js, or a browser-based UI. GJS is permitted later only for
+a GNOME Shell extension if that integration is approved.
 
-- Tauri 是 FluentRead Desktop 的桌面应用框架。涉及 Rust 后端、前端绑定、窗口管理、系统托盘、全局热键、剪贴板、文件系统、SQLite、自动更新、侧载、代签时，优先查阅官方资料：
-  - 官网与文档：<https://tauri.app/>
-  - Tauri 2.x API 参考：<https://tauri.app/v2/api/>
-  - 官方示例：<https://tauri.app/v2/examples/>
-  - Rust crate 文档：`tauri`, `tauri-plugin-global-shortcut`, `tauri-plugin-clipboard-manager`, `tauri-plugin-store`, `tauri-plugin-sql`, `tauri-plugin-updater`, `tauri-plugin-single-instance`, `tauri-plugin-positioner`
-  - Wayland 协议集成参考：<https://wayland.freedesktop.org/>、<https://github.com/tauri-apps/tauri/discussions/categories/wayland>
-- 官方文档和源码是 Tauri 行为的权威依据；参考项目、博客、搜索结果和既有印象只能作为补充。
-- 遵循 Tauri 的安全模型：前端只通过 `invoke` 调用后端命令，后端命令需显式注册并校验权限；`capability` 机制最小化权限。
-- 新增系统能力时，同时检查生成的 `tauri.conf.json`、`Cargo.toml` 依赖、Linux `.desktop` 文件、AppImage/DEB 元数据，以及 Wayland/X11 差异。
+### 1.2 What the first native release is
 
-## 实现原则
+The first milestone is a **working native translation application**, not
+a desktop-wide overlay framework.
 
-- `src/` 下每个 TypeScript、Vue、CSS 与 Markdown 文件必须从第一个字符开始书写中文长注释，明确 `@file` 路径、文件职责、主要内容和模块边界；职责变化时同步更新，不得复制空泛模板。
-- `desktop/` 下每个 Rust、TypeScript、Vue、CSS 与 Markdown 文件同理必须书写中文长注释。
-- 修复问题时处理根因，并覆盖翻译、恢复原文、重复触发、动态 DOM、页面卸载和失败重试等相关状态。
-- 引入新的翻译服务时放入 `src/providers/translation/`，通过 provider registry 与 `src/services/translation` 接入；补齐配置可见性、错误处理和调用路径，不在 UI 组件中直接散落网络请求。
-- 从参考项目借鉴功能时，将概念适配为 Vue/TypeScript/Rust 实现；不要引入 React 专用依赖或跨仓库运行时耦合。
-- **复用优先**：桌面应用必须最大化复用 `src/core/`、`src/services/`、`src/providers/`、`src/shared/`、`src/ui/` 的现有代码。仅在 `desktop/src-tauri/` 编写系统集成层，`desktop/src/` 编写桌面专用 UI 组件。
-- 控制改动范围，不顺手重写无关代码；除非任务需要，不升级依赖或改变构建工具。
-- 搜索限定当前任务 checkout 的相关子目录；文档先定位标题再读片段，避免重复读取其他 worktree、历史报告和构建产物。
-- 用户可见行为变化同步更新相关文档；版本号和发布产物仅在用户明确要求发布时修改。
+A user must be able to:
 
-## 验证
+1.  Launch FluentRead as a normal native GTK application.
+2.  Enter or paste text into the application.
+3.  Choose a source language when needed, or use automatic detection if
+    the existing provider/logic supports it.
+4.  Choose a target language.
+5.  Choose an available translation provider or use a sensible
+    configured default.
+6.  Request a translation.
+7.  See the translated result and a useful error if translation fails.
+8.  Copy the translated result.
+9.  Configure provider credentials securely.
+10. Close and relaunch the application without losing its configuration.
 
-### 浏览器扩展 (现有)
-- 测试分组、覆盖率定义和一键回归以 [测试与回归](docs/testing.md) 为准。
-- 测试文档入口按专题指向详细案例，只读取相关部分。分组命令接受文件/目录和 `-t` 筛选，先用 `--dry-run` 核对范围；未知参数或零匹配须失败，不能静默扩大测试。
-- 完整测试/构建日志写入证据目录，终端只返回摘要、相关失败及路径；原始诊断、错误/告警门禁和退出码保持可核对。
-- 测试与回归须检查 FluentRead 自身的运行时错误和告警，覆盖本次相关的内容脚本隔离世界、扩展页面与后台；在导航/加载前开始采集，重载后继续采集新后台。发现错误或告警须定位、修复并重跑相关用例，不能仅凭功能断言或构建成功判为通过。诊断归属、负向用例预期和采集缺口按 `docs/testing.md` 的门禁记录，禁止宽泛忽略、吞异常或删除日志掩盖问题。
-- 使用 `pnpm test:audit` 检查测试唯一归类、重复用例、`.only`、无说明 `.skip` 和覆盖率忽略。
-- 按改动选择 `pnpm test:architecture`、`pnpm test:unit`、`pnpm test:functional`、`pnpm test:regression`。
-- 迁入 `src` 的可执行业务模块使用 `pnpm test:coverage`，statements/branches/functions/lines 四维均须 100%。
-- 使用 `pnpm compile` 做 TypeScript/Vue 类型检查。
-- 涉及扩展构建或入口行为时同时运行 `pnpm build` 与 `pnpm build:firefox`；共享翻译或平台代码还要运行 `pnpm build:userscript` 和 userscript verifier。
-- 涉及文档时运行 `pnpm docs:build`。
-- `pnpm test:regression:all` 执行确定性的一键回归。真实浏览器层必须显式开启，使用临时 profile、第二屏可见但不抢焦点的正常尺寸窗口和 focus-safe helper；不得连接用户日常 profile、最小化窗口或调用 `bringToFront()`。
-- 自动化按键名称使用标准 `Control`，不要使用 `CTRL`；浏览器报告必须说明 launch mode、focus policy、window placement、执行范围与证据目录。
-- 不把参考项目自身的测试通过视为 FluentRead 的验证结果。
+Use existing translation APIs, provider adapters, translator source
+code, and proven business logic already present in the repository
+wherever possible. Do not replace a working translator implementation
+merely to make it look more idiomatic.
 
-### Ubuntu 桌面应用 (新增)
-- **单元测试**：Rust 后端 `cargo test`，前端复用 `pnpm test:unit` (Vitest)；核心纯逻辑复用现有覆盖率门禁 (100% 四维)。
-- **集成测试**：
-  - `pnpm test:desktop:unit` - 前端单测 (包含桌面专用组件)
-  - `pnpm test:desktop:integration` - Tauri 命令调用、IPC、状态管理测试 (使用 `tauri-testing` / `webdriverio` + 真实 Tauri 进程)
-  - `pnpm test:desktop:e2e` - 真实桌面环境端到端测试 (Playwright + 虚拟显示器 Xvfb/Wayland，测试全局热键、悬浮窗、截图 OCR、剪贴板、托盘菜单)
-- **构建验证**：
-  - `pnpm build:desktop` - 生成 `.deb` `.AppImage` `.tar.gz`
-  - `pnpm test:desktop:install` - 在干净 Ubuntu VM/容器中安装 `.deb`，验证启动、托盘、热键、权限请求
-  - `pnpm test:desktop:wayland` / `pnpm test:desktop:x11` - 双协议回归
-- **代码质量**：
-  - `cargo clippy -- -D warnings` - Rust 静态检查
-  - `cargo fmt --check` - Rust 格式检查
-  - `pnpm compile` - TypeScript/Vue 类型检查 (含桌面前端)
-- **架构约束测试**：
-  - 现有 `pnpm test:architecture` 扩展检查桌面端依赖方向
-  - 桌面前端不得直接 import `desktop/src-tauri/` 内部实现，只通过 `invoke` / 类型定义
-  - Rust 后端不得直接 import 前端代码
-  - 共享层 `src/` 不得 import `desktop/` 或 `entrypoints/`
-- **性能基准**：
-  - 启动时间 < 2s (冷启动)、< 500ms (热启动)
-  - 悬浮窗显示延迟 < 100ms
-  - 截图+OCR 延迟 < 2s (本地模型)
-  - 内存占用 < 150MB (常驻托盘)、< 300MB (活跃翻译)
-- **一键回归**：`pnpm test:regression:all -- --desktop` 追加桌面端全流水线
+### 1.3 Explicitly deferred capabilities
 
-## 目录结构总览 (更新)
+The following are **not first-release requirements** and must not drive
+premature architecture or block the native translation milestone:
 
-```text
+-   Always-on-top floating button.
+-   Overlay above arbitrary applications.
+-   Click-through windows.
+-   Focus preservation across other applications.
+-   GNOME Shell extension.
+-   GNOME Shell / Mutter D-Bus helper.
+-   Global hotkeys.
+-   Active-window discovery.
+-   Global pointer-position discovery.
+-   Screen capture and ScreenCast portal integration.
+-   PipeWire capture.
+-   AT-SPI extraction from other applications.
+-   OCR of other application windows.
+-   Automatic live translation of changing screen content.
+-   X11, KDE, wlroots, and other compositor backends.
+-   Tray integration, unless a minimal implementation already exists and
+    is low-risk.
+-   Cloud synchronization.
+-   Flatpak distribution.
+
+These may be added in later phases after the native translation
+foundation is stable. Do not implement them "just in case". Do not add
+platform abstractions, dependencies, services, or extension code that
+have no current consumer.
+
+------------------------------------------------------------------------
+
+## 2. Priority Order
+
+When requirements compete, follow this order:
+
+1.  **Correctness:** Existing translation providers must return correct
+    results or actionable errors.
+2.  **Preservation:** Reuse and preserve working translator
+    implementations and existing project behavior.
+3.  **Maintainability:** Keep boundaries understandable and avoid
+    unnecessary abstraction.
+4.  **Reliability:** Handle invalid credentials, network failures,
+    provider limits, cancellation, and malformed responses.
+5.  **Native UX:** Deliver a responsive GTK4/libadwaita application.
+6.  **Security:** Protect credentials and avoid logging sensitive text
+    or secrets.
+7.  **Performance:** Keep the UI responsive and avoid duplicate work.
+8.  **Future extensibility:** Keep a clean path for later desktop
+    integration without implementing it now.
+
+Do not prioritize a speculative future overlay architecture over a
+working translation flow.
+
+------------------------------------------------------------------------
+
+## 3. First Task: Repository and Legacy Implementation Audit
+
+Before changing code, inspect the actual repository. Do not infer its
+structure from this document or from an old plan.
+
+Read all applicable `AGENTS.md` files in the directories being changed.
+This root file applies to the project unless a more specific instruction
+file overrides it. If instructions conflict, report the conflict and
+follow the most local applicable instruction only when it does not
+violate this project's non-negotiable direction.
+
+### 3.1 Inventory the current project
+
+Identify:
+
+-   Cargo workspace and crate structure.
+-   Tauri and Vue entry points.
+-   Rust backend modules.
+-   Every translation provider and translator source.
+-   Provider registration and selection logic.
+-   Request/response formats and authentication methods.
+-   Provider-specific character limits and chunking logic.
+-   Language detection and language-code mappings.
+-   Retry, timeout, and rate-limit behavior.
+-   Configuration schema and migration behavior.
+-   API-key storage.
+-   Existing cache, history, and vocabulary code.
+-   Existing tests and test fixtures.
+-   Build scripts and packaging files.
+
+Search the repository, not just the currently visible application entry
+point. A translator may live in a shared crate, an old backend module,
+or a utility directory.
+
+### 3.2 Create a migration inventory
+
+Before porting, create or update `docs/migration-inventory.md`.
+
+For each feature or implementation, record:
+
+  Field                 Required information
+  --------------------- ----------------------------------------------
+  Existing location     Exact source path/module
+  Existing behavior     What it actually does
+  Current status        Working, partial, broken, unused, or unknown
+  Native destination    Proposed Rust module/crate
+  Migration treatment   Reuse, refactor, rewrite, or defer
+  Verification          Tests or manual steps needed
+
+Classify each item as:
+
+-   Reuse as-is where possible.
+-   Reuse with a small refactor.
+-   Port to a native Rust module.
+-   Replace because it depends on Tauri/WebView.
+-   Defer to a later desktop-integration phase.
+-   Remove only after confirming it is obsolete and obtaining approval
+    if deletion is substantial.
+
+Do not claim a feature works merely because code exists. Run or inspect
+the relevant tests and implementation.
+
+### 3.3 Preserve known behavior
+
+The legacy application is a reference implementation, not a reason to
+start over.
+
+Preserve, where applicable:
+
+-   Provider endpoints and request semantics.
+-   Provider authentication behavior.
+-   Provider-specific character limits.
+-   Chunking and reassembly behavior.
+-   Language identifiers and mappings.
+-   Error interpretation and retry rules.
+-   Existing configuration compatibility.
+-   Existing cache-key semantics.
+-   Translation filtering and text normalization.
+-   Any provider-specific workarounds that are still necessary.
+
+Do not silently change provider behavior during UI migration. If an
+existing behavior is incorrect, document the evidence and make a
+separate, tested correction.
+
+------------------------------------------------------------------------
+
+## 4. Target Architecture: Infrastructure Before Features
+
+The first architecture should be deliberately small. Prefer a few
+well-defined modules or crates over a large number of empty crates.
+
+### 4.1 Logical layers
+
+The native application should have these responsibilities:
+
+``` text
+GTK4 / libadwaita application
+        |
+        v
+Application state and use cases
+        |
+        +----------------------+
+        |                      |
+        v                      v
+Translation service       Configuration service
+        |                      |
+        v                      v
+Provider registry         Config persistence
+        |
+        v
+Existing provider adapters / translator implementations
+        |
+        v
+HTTP clients / existing API integrations
+        |
+        v
+Translation APIs
+```
+
+Supporting infrastructure:
+
+``` text
+Credential store (OS keyring)
+        |
+        +---- used by provider configuration / translation service
+
+SQLite cache (when justified by existing behavior or current scope)
+        |
+        +---- used by translation service
+
+GTK main context
+        |
+        +---- receives results and updates UI
+```
+
+The GTK layer must not contain provider HTTP implementations,
+API-specific parsing, credential persistence logic, or translation
+algorithms.
+
+### 4.2 Suggested workspace structure
+
+Inspect the current repository before adopting this exact layout. If the
+existing structure is already sound, preserve it. Do not move files
+solely to match this diagram.
+
+A reasonable target is:
+
+``` text
 FluentRead/
-├── entrypoints/                    # WXT 浏览器扩展入口
-├── src/                            # 共享核心层 (浏览器 + 桌面复用)
-│   ├── app/                        # 浏览器扩展 composition root
-│   ├── core/                       # 纯算法 (翻译、语言、热键、OCR 核心)
-│   ├── features/                   # 纵向业务 feature
-│   ├── platform/                   # 平台边界抽象
-│   │   ├── browser/                # 浏览器扩展平台实现
-│   │   ├── desktop/                # NEW: 桌面应用平台实现 (存储、HTTP、剪贴板、屏幕捕获、OCR Runner)
-│   │   ├── offscreen/              # Offscreen 文档共享运行时
-│   │   ├── storage/                # 存储抽象
-│   │   └── http/                   # HTTP 客户端抽象
-│   ├── providers/                  # 翻译供应商适配
-│   ├── services/                   # 跨 feature 编排 (翻译 broker、配置、缓存)
-│   ├── shared/                     # 无业务语义工具
-│   └── ui/                         # 复用 Vue 组件、设计 token
-├── desktop/                        # NEW: Ubuntu 桌面应用 (Tauri 2)
-│   ├── src-tauri/                  # Rust 后端
-│   │   ├── src/
-│   │   │   ├── main.rs             # 入口
-│   │   │   ├── commands/           # Tauri invoke 命令
-│   │   │   │   ├── translation.rs  # 翻译调用桥接
-│   │   │   │   ├── config.rs       # 配置读写
-│   │   │   │   ├── clipboard.rs    # 剪贴板监听/写入
-│   │   │   │   ├── screenshot.rs   # 区域截图 + OCR
-│   │   │   │   ├── hotkey.rs       # 全局热键注册
-│   │   │   │   ├── tray.rs         # 系统托盘
-│   │   │   │   ├── window.rs       # 悬浮窗管理 (置顶、穿透、位置)
-│   │   │   │   ├── ocr.rs          # OCR 引擎调度 (Tesseract/PaddleOCR)
-│   │   │   │   └── text_extract.rs # 应用间文本提取 (AT-SPI/选区/剪贴板)
-│   │   │   ├── platform/           # Wayland/X11 适配层
-│   │   │   │   ├── wayland.rs
-│   │   │   │   └── x11.rs
-│   │   │   ├── store/              # 持久化 (SQLite + tauri-plugin-store)
-│   │   │   └── updater/            # 自动更新
-│   │   ├── Cargo.toml
-│   │   ├── tauri.conf.json
-│   │   └── build.rs
-│   ├── src/                        # 前端 Vue 代码
-│   │   ├── main.ts                 # 入口
-│   │   ├── App.vue                 # 根组件 (托盘菜单、设置窗口)
-│   │   ├── components/             # 桌面专用组件
-│   │   │   ├── FloatingTranslator.vue  # 悬浮翻译窗口 (复用 floating-ball 逻辑)
-│   │   │   ├── SelectionOverlay.vue    # 划词选择覆盖层
-│   │   │   ├── TrayMenu.vue            # 系统托盘菜单
-│   │   │   └── SettingsWindow.vue      # 设置窗口
-│   │   ├── composables/            # 复用 + 桌面专用 composables
-│   │   │   ├── useDesktopTranslation.ts
-│   │   │   ├── useGlobalHotkey.ts
-│   │   │   └── useScreenCapture.ts
-│   │   ├── styles/                 # 桌面专用样式
-│   │   └── platform/               # 前端平台适配 (invoke 封装)
-│   ├── package.json                # 前端依赖 (复用根 package.json workspace)
-│   ├── vite.config.ts              # Vite 配置 (复用根配置)
-│   └── tsconfig.json
-├── userscript/                     # Userscript 独立发布出口
-├── docs/                           # 文档
-├── tests/                          # 测试 (含桌面端测试)
-│   ├── desktop/                    # NEW: 桌面端专用测试
-│   │   ├── unit/
-│   │   ├── integration/
-│   │   └── e2e/
-│   └── test-matrix.json            # 更新包含桌面端分类
-├── scripts/                        # 构建/测试脚本
-│   └── testing/                    # 测试运行器 (新增桌面端支持)
-├── wxt.config.ts                   # WXT 配置 (浏览器扩展)
-├── package.json                    # 根 workspace 配置
-├── pnpm-workspace.yaml             # pnpm workspace (新增 desktop)
-└── AGENTS.md                       # 本文件
+├── Cargo.toml
+├── Cargo.lock
+├── crates/
+│   ├── fluentread-core/
+│   │   └── src/
+│   │       ├── lib.rs
+│   │       ├── language.rs
+│   │       ├── translation.rs
+│   │       ├── text.rs
+│   │       └── error.rs
+│   │
+│   ├── fluentread-providers/
+│   │   └── src/
+│   │       ├── lib.rs
+│   │       ├── registry.rs
+│   │       ├── provider.rs
+│   │       └── adapters/
+│   │           └── [existing provider implementations]
+│   │
+│   ├── fluentread-services/
+│   │   └── src/
+│   │       ├── lib.rs
+│   │       ├── translation_service.rs
+│   │       ├── config.rs
+│   │       ├── credentials.rs
+│   │       └── cache.rs
+│   │
+│   └── fluentread-app/
+│       └── src/
+│           ├── main.rs
+│           ├── application.rs
+│           ├── app_state.rs
+│           ├── window/
+│           ├── translation/
+│           ├── settings/
+│           └── resources/
+│
+├── data/
+│   ├── icons/
+│   └── [desktop metadata as needed]
+├── docs/
+│   ├── architecture.md
+│   ├── migration-inventory.md
+│   └── testing.md
+├── tests/
+└── AGENTS.md
 ```
 
-## 依赖方向 (更新)
+This is a suggested destination, not permission for a mass restructure.
+The agent must explain any significant deviation or migration.
 
-```text
-entrypoints (browser)
-    |
-    v
-src/app ---------> src/features ---------> src/services ---------> src/providers
-    |                    |                       |                       |
-    |                    +-------> src/core <----+                       |
-    |                    |                                               |
-    +--------------------+---------------> src/platform/browser <--------+
-                                             |
-                                             v
-                                         src/shared
+### 4.3 `fluentread-core`
 
-desktop/src-tauri (Rust backend)
-    |
-    +---> src/core (纯算法, 通过 FFI / wasm / 直接复用 TypeScript 编译后的 JS)
-    +---> src/services (翻译编排, 通过 Tauri invoke 桥接)
-    +---> src/providers (供应商适配, 通过 Tauri invoke 桥接)
-    +---> src/platform/desktop (平台实现, Rust 原生)
+Purpose: shared domain types and logic that do not depend on GTK,
+network clients, or Linux desktop APIs.
 
-desktop/src (Frontend Vue)
-    |
-    +---> src/ui (复用组件、token)
-    +---> src/core (类型、纯函数)
-    +---> src/services (view-model、协议类型)
-    +---> src/features (公开 contract)
-    +---> src/platform/desktop (前端平台适配层, invoke 封装)
+Possible responsibilities:
 
-硬规则：
-- `src/core/**` 不得 import `entrypoints`、`desktop/`、Vue、WXT、Tauri、browser API、feature 或 platform 实现。
-- `src/shared/**` 不得 import 任何业务层。
-- `src/platform/desktop/**` 只实现平台抽象接口，不包含业务逻辑。
-- feature 不得 import 另一个 feature 的内部文件；确需协作时通过公开 contract 或 service。
-- provider 只处理供应商协议，不直接操作 DOM、Vue、配置页面或 runtime message。
-- entrypoint 不直接 import feature 内部实现，只 import app composition root。
-- desktop/src-tauri 不得 import 前端代码；只通过 Tauri IPC 通信。
-- desktop/src 不得 import desktop/src-tauri 内部实现；只通过 invoke / 类型定义。
-- 禁止新增跨层循环依赖。
-- 兼容 re-export 只能位于明确的迁移白名单，并带 `@deprecated`。
+-   Source and target language types.
+-   Translation request and result models.
+-   Text normalization and validation.
+-   Provider identifiers and capability descriptions, if genuinely
+    shared.
+-   Domain-level errors.
+-   Chunking logic only if it can be expressed independently of a
+    specific HTTP implementation.
+
+Must not depend on:
+
+-   GTK or libadwaita.
+-   Tauri or WebView.
+-   D-Bus or GNOME Shell.
+-   HTTP clients.
+-   SQLite or filesystem-specific persistence.
+
+Keep the core small. Do not move every helper into it.
+
+### 4.4 `fluentread-providers`
+
+Purpose: integrate translation services that already exist in the
+project.
+
+Responsibilities:
+
+-   Provider interface.
+-   Existing provider adapters.
+-   Request construction and response parsing.
+-   Authentication headers or provider-specific authentication.
+-   Provider-specific limits and chunking requirements.
+-   Provider-specific errors and rate-limit interpretation.
+-   Provider registration.
+
+The provider interface should reflect the real capabilities of existing
+providers. Do not design a large generic framework before auditing them.
+
+A conceptual interface may look like:
+
+``` rust
+#[async_trait::async_trait]
+pub trait TranslationProvider: Send + Sync {
+    fn id(&self) -> ProviderId;
+    fn display_name(&self) -> &'static str;
+
+    async fn translate(
+        &self,
+        request: TranslationRequest,
+    ) -> Result<TranslationResult, ProviderError>;
+}
 ```
 
-## 翻译链路 (统一)
+Adapt this to the actual project and dependency choices. Do not
+duplicate an existing interface unnecessarily.
 
-目标调用链 (浏览器扩展 / 桌面应用 统一)：
+Provider requirements:
 
-```text
-feature (browser content / desktop frontend)
-  -> services/translation/client (跨上下文请求 / Tauri invoke)
-  -> broker (凭据校验、上下文、pending 去重、缓存)  [共享核心]
-  -> provider registry
-  -> provider adapter
-  -> platform/http (browser: fetch / desktop: reqwest / tauri-plugin-http)
+-   Preserve existing endpoints and request semantics unless a verified
+    defect requires a change.
+-   Enforce provider-specific request limits.
+-   Split long text safely and reassemble results in the correct order.
+-   Set explicit timeouts.
+-   Handle HTTP errors, invalid responses, rate limits, and network
+    failures.
+-   Never log credentials.
+-   Avoid logging full user text by default.
+-   Use mock HTTP responses for deterministic tests.
+-   Do not make live API calls in ordinary unit tests.
+
+### 4.5 `fluentread-services`
+
+Purpose: coordinate domain operations and infrastructure without knowing
+about GTK widgets.
+
+Initial responsibilities:
+
+-   Translation orchestration.
+-   Provider selection and registry access.
+-   Credential lookup.
+-   Configuration loading and saving.
+-   Translation caching if it is part of the initial implementation.
+-   Mapping provider errors into actionable application-level errors.
+
+The service layer should expose operations that the UI can call. It must
+not import GTK widgets or update UI elements directly.
+
+Keep the initial service API small. Add history, vocabulary,
+synchronization, or background automation only when those features enter
+an approved milestone.
+
+### 4.6 `fluentread-app`
+
+Purpose: native application entry point, GTK interface, and dependency
+wiring.
+
+Responsibilities:
+
+-   `adw::Application` lifecycle.
+-   Main window and application actions.
+-   Translation input and output views.
+-   Source/target language selection.
+-   Provider selection where applicable.
+-   Translate and copy actions.
+-   Settings UI.
+-   Displaying loading, success, empty, and error states.
+-   Constructing concrete services and injecting them into
+    UI/application state.
+
+GTK rules:
+
+-   GTK objects and widget state are accessed on the GTK main thread.
+-   Never block the GTK main thread with HTTP, disk I/O, OCR, or
+    long-running work.
+-   Run asynchronous operations using a GTK-compatible approach. Use
+    Tokio only where needed and bridge results back to the GLib main
+    context safely.
+-   Prevent stale requests from overwriting newer results.
+-   Disable or clearly represent the translate action while an operation
+    is pending, without making the UI unresponsive.
+-   Handle window close and application shutdown cleanly.
+-   Do not create a Tokio runtime per button click.
+-   Do not assume GTK objects are `Send` or can be moved to worker
+    threads.
+
+### 4.7 Dependency direction
+
+Use this dependency direction:
+
+``` text
+fluentread-app
+    |
+    +----> fluentread-services
+    |           |
+    |           +----> fluentread-providers
+    |           |
+    |           +----> fluentread-core
+    |
+    +----> fluentread-core
 ```
 
-约束同架构设计文档。
+`fluentread-providers` may depend on `fluentread-core` for shared
+request/result types.
 
-## 桌面应用实施路线图
+`fluentread-services` may depend on core and providers.
 
-### Phase 0: 基础设施搭建 (Week 1-2)
-- [ ] 在根 `package.json` 添加 `desktop` workspace，配置 `pnpm-workspace.yaml`
-- [ ] 初始化 `desktop/` 目录：`cargo tauri init` + Vue 3 + TypeScript + Element Plus
-- [ ] 配置 `tauri.conf.json`：窗口无边框、透明、置顶、穿透点击、隐藏任务栏图标
-- [ ] 配置 `Cargo.toml` 核心依赖：`tauri`, `tauri-plugin-global-shortcut`, `tauri-plugin-clipboard-manager`, `tauri-plugin-store`, `tauri-plugin-sql`, `tauri-plugin-updater`, `tauri-plugin-single-instance`, `tauri-plugin-positioner`, `tokio`, `serde`, `anyhow`, `tracing`
-- [ ] 建立 `src/platform/desktop/` 抽象层接口定义 (存储、HTTP、剪贴板、屏幕捕获、OCR、热键、托盘、窗口管理)
-- [ ] 配置 GitHub Actions 矩阵构建 (ubuntu-22.04, ubuntu-24.04) 生成 `.deb` `.AppImage`
-- [ ] 运行 `pnpm build:desktop` 验证基础构建
+`fluentread-core` must not depend on other workspace crates.
 
-### Phase 1: 核心桥接与配置 (Week 2-3)
-- [ ] 实现 `src/platform/desktop/config.ts` - 复用 `src/services/config` 核心逻辑，后端接 Tauri `tauri-plugin-store` + SQLite
-- [ ] 实现 `src/platform/desktop/http.ts` - 复用 `src/platform/http` 接口，后端用 `reqwest` / `tauri-plugin-http`
-- [ ] 实现 Rust 侧 `commands/config.rs`、`commands/translation.rs` - 暴露给前端的 `invoke` 命令
-- [ ] 实现前端 `desktop/src/platform/desktop.ts` - `invoke` 封装、类型定义
-- [ ] 实现配置迁移：从浏览器扩展导入/导出 (JSON 格式)
-- [ ] 单测：配置读写、翻译调用链路 (Mock provider)
+Avoid circular dependencies. Add an automated architecture check when
+the workspace is stable enough for it to provide value.
 
-### Phase 2: 系统集成 - 热键、托盘、窗口 (Week 3-4)
-- [ ] Rust 侧 `commands/hotkey.rs` - 全局热键注册 (`Ctrl+Shift+T` 等)，支持动态修改
-- [ ] Rust 侧 `commands/tray.rs` - 系统托盘图标、右键菜单 (显示/隐藏、设置、退出)
-- [ ] Rust 侧 `commands/window.rs` - 悬浮窗创建、显示/隐藏、位置计算 (鼠标附近/屏幕中心)、置顶、点击穿透、动画
-- [ ] 前端 `FloatingTranslator.vue` - 复用 `src/features/floating-ball` 逻辑与 UI，适配桌面无边框窗口
-- [ ] 前端 `TrayMenu.vue` - 托盘菜单 UI (通过 `tauri-plugin-positioner` 定位)
-- [ ] Wayland/X11 适配：`wlr-layer-shell` (Wayland 置顶层)、`xdg-foreign` (跨应用)、X11 `_NET_WM_STATE_ABOVE`
-- [ ] 单测/集成测：热键触发、托盘菜单、窗口显隐、多显示器位置
+Do not create `fluentread-platform`, `fluentread-live`, or
+`fluentread-ocr` crates until a concrete approved feature requires them.
+Their future introduction must not complicate the first translation
+milestone.
 
-### Phase 3: 划词翻译核心 (Week 4-5)
-- [ ] 文本获取策略 (优先级降序)：
-  1. Accessibility (AT-SPI) - `atspi` crate / `libatspi` 绑定，获取焦点控件选区文本
-  2. 剪贴板轮询 - 模拟 `Ctrl+C` 复制，读取剪贴板，恢复原内容
-  3. 主动选区模式 - 全屏透明覆盖层，用户框选区域，OCR 识别
-- [ ] Rust 侧 `commands/text_extract.rs` - 统一文本提取入口，策略降级
-- [ ] 前端 `SelectionOverlay.vue` - 全屏选区覆盖层 (类似 Flameshot/ShareX)，支持矩形/自由形状
-- [ ] 复用 `src/features/selection-translation` 核心逻辑 (协议、候选发现、翻译调用)
-- [ ] 翻译结果展示：悬浮窗 `FloatingTranslator.vue` 显示双语对照、复制、朗读、收藏
-- [ ] 集成测：在 GNOME Terminal、VS Code、Firefox、LibreOffice 中划词翻译
+------------------------------------------------------------------------
 
-### Phase 4: 截图 OCR 与图片翻译 (Week 5-6)
-- [ ] Rust 侧 `commands/screenshot.rs` - 区域截图 (交互式选择)、全屏截图、窗口截图
-- [ ] Rust 侧 `commands/ocr.rs` - OCR 引擎调度：
-  - 本地：Tesseract (通过 `tesseract` crate / 系统库) / PaddleOCR (ONNX Runtime, 复用现有 `ppu-paddle-ocr` 模型)
-  - 云端：复用现有翻译 provider 的图片翻译能力 (Google/百度/阿里云 OCR API)
-- [ ] 复用 `src/features/image-translation` / `src/features/area-translation` 核心逻辑 (文本区域检测、翻译渲染)
-- [ ] 前端：截图工具栏、OCR 结果编辑、翻译叠加层
-- [ ] 支持划词翻译时自动 OCR (无法通过 AT-SPI/剪贴板获取文本时降级)
-- [ ] 性能基准：截图到译文显示 < 2s (本地模型)
+## 5. Translation Flow
 
-### Phase 5: 全文翻译、词书、历史记录、设置 (Week 6-7)
-- [ ] 全文翻译窗口：复用 `src/features/full-page-translation` / `src/features/document-translation` 逻辑，适配桌面窗口
-- [ ] 词书：复用 `src/features/vocabulary` 完整功能 (导入/导出/复习/同步)
-- [ ] 历史记录：翻译历史查看、搜索、删除、导出
-- [ ] 设置窗口 `SettingsWindow.vue`：复用 `src/features/settings` 所有配置项 + 桌面专用 (热键自定义、OCR 引擎选择、启动项、代理、主题)
-- [ ] 云同步：复用 `src/services/sync` (Google Drive / WebDAV)，桌面端通过 Tauri HTTP 调用
+The first complete user-facing flow is:
 
-### Phase 6: 打包、签名、自动更新、发布 (Week 7-8)
-- [ ] `.deb` 包元数据：`control` 文件、依赖 (`libwebkit2gtk-4.1-0`, `libayatana-appindicator3-1`, `gir1.2-atspi-2.0`, `tesseract-ocr` 可选)、`postinst`/`prerm` 脚本
-- [ ] `.AppImage` 构建：`tauri-action` + `linuxdeploy` + `appimagetool`
-- [ ] 代签：`tauri-plugin-updater` 需要 Ed25519 签名，配置 GitHub Releases 发布流程
-- [ ] 自动更新：应用启动检查、后台下载、重启安装、版本回滚
-- [ ] 单实例锁：`tauri-plugin-single-instance` 防止多开，二次启动激活主窗口
-- [ ] 系统集成：`.desktop` 文件、MIME 类型、图标主题 (hicolor/scalable)、Wayland 协议声明
-- [ ] 发布清单：CHANGELOG、隐私政策、权限说明、最低系统要求 (Ubuntu 22.04+ / glibc 2.35+ / WebKitGTK 2.40+)
+``` text
+User enters or pastes text
+        |
+        v
+GTK validates input and reads selected languages/provider
+        |
+        v
+Application invokes TranslationService
+        |
+        v
+Service resolves provider and credentials
+        |
+        v
+Provider adapter validates limits and prepares request
+        |
+        v
+Existing translation API is called
+        |
+        v
+Provider parses response
+        |
+        v
+Service returns TranslationResult
+        |
+        v
+GTK main context receives result
+        |
+        v
+UI displays translation or actionable error
+```
 
-### Phase 7: 质量门禁与回归 (持续)
-- [ ] 扩展 `tests/test-matrix.json` 包含桌面端分类
-- [ ] 新增 `pnpm test:desktop:*` 命令族
-- [ ] CI 矩阵：`ubuntu-22.04` (X11 默认) + `ubuntu-24.04` (Wayland 默认) + `ubuntu-latest`
-- [ ] E2E 测试在虚拟显示器 (Xvfb + Weston) 运行
-- [ ] 性能回归基准纳入 CI
-- [ ] 文档更新：`docs/desktop/` 安装指南、开发指南、架构文档、Wayland/X11 差异说明
+### 5.1 Required behavior
 
-## 当前进度 (2026-11-23 更新)
+-   Empty input must not trigger a request.
+-   The UI must show that translation is in progress.
+-   Network operations must not freeze the UI.
+-   The result must correspond to the latest user request.
+-   A failed request must leave the input intact.
+-   Errors must identify the provider or failure category when safe and
+    useful.
+-   Users must be able to copy the translated result.
+-   Repeated requests must not corrupt or mix results.
+-   Provider-specific limits must be enforced before sending requests.
+-   Long-text handling must preserve ordering and avoid losing chunks.
+-   Cancellation or stale-result suppression should be implemented where
+    the selected async design supports it cleanly.
 
-| 阶段 | 状态 | 说明 |
-|------|------|------|
-| Phase 0: 基础设施 | ✅ 完成 | Tauri 2.x + Vue 3 + TS + Element Plus 初始化完成，构建产物已生成 (binary ~18MB, .deb 7.9MB, .AppImage 89MB, .rpm 7.9MB) |
-| Phase 1: 核心桥接 | ✅ 完成 | 前端平台适配层 (desktop.ts, config.ts, http.ts) 完整，Rust 侧 config_get/set/remove、http_request、settings import/export 命令已实现，配置持久化 (store + SQLite) 与 HTTP 桥接 (reqwest) 就绪 |
-| Phase 2: 系统集成 | ✅ 完成 | 系统托盘菜单、悬浮窗/设置窗口管理 (无边框、透明、置顶、穿透点击、跳过任务栏)、Wayland/X11 能力检测、平台抽象层 (screenshot/clipboard/text_extract/window/tray/hotkey) 已实现。**全局热键已实现** (使用 `global-hotkey` crate 替代 tauri-plugin-global-shortcut，支持 Ctrl+Shift+T 等动态配置)。App 可正常启动运行，托盘交互正常。 |
-| Phase 3: 划词翻译 | ✅ 完成 | 核心 MVP 功能完成。`commands/text_extract.rs` 三策略降级 (AT-SPI 原生 Rust `atspi` crate 0.6.4)、前端 `SelectionOverlay.vue` (Flameshot 风格全屏选区)、`FloatingTranslator.vue` 集成 OCR/提取文本事件、平台 API `extractText`/`ocrFromImage`/`captureScreenshot`、前端完整集成 (App.vue 事件路由、v-model 绑定)、AT-SPI → Clipboard → OCR 自动降级链路。AT-SPI 使用 zbus 直连 DBus，遍历应用树查找 Focused + Text 接口的选区文本。 |
-| Phase 4: 截图 OCR | 🟡 进行中 | **截图工具栏已实现** (Flameshot 风格): SelectionOverlay.vue 新增 toolbar (OCR、翻译、复制、保存、取消)、保存图片命令 `save_image`、截图平台抽象层 (grim/slurp Wayland, maim/import X11)。OCR 引擎: Tesseract CLI 就绪、PaddleOCR/云端存根。待完成: Tesseract 系统依赖安装、PaddleOCR 集成、多显示器支持。 |
-| Phase 5: 全功能 | ⬜ 规划中 | 依赖 Phase 4 完成 |
-| Phase 6: 发布 | 🟡 就绪 | .deb/.AppImage/.rpm 构建流程已就绪，待代签与自动更新配置 |
-| Phase 7: 质量门禁 | ⬜ 规划中 | 全程并行，需扩展测试矩阵和 CI 配置 |
+### 5.2 Translation cache
 
-## 下一步行动 (立即可执行)
+Inspect the existing cache first.
 
-**Phase 0 ✅ 完成，Phase 1 ✅ 完成，Phase 2 ✅ 完成，Phase 3 ✅ 完成，Phase 4 🟡 进行中 (截图工具栏已实现)**。当前重点：**安装系统依赖并验证完整 OCR 流程**：
+If a cache exists and its behavior is sound, preserve it. If no cache
+exists, implement only a simple cache when it materially improves the
+first release.
 
-1. **安装 Phase 4 系统依赖** (需 sudo)：
-   ```bash
-   sudo apt-get update && sudo apt-get install -y tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng grim slurp maim xclip xsel ydotool xdotool wl-clipboard
-   ```
+A cache key must account for all inputs that affect the result, such as:
 
-2. **验证完整截图 OCR 流程**：
-   - Ctrl+Shift+T → 悬浮窗显示 → 点击 "Screenshot OCR Translation" (托盘菜单) 或右键托盘 → 选择区域 → 工具栏点击 "OCR" → 识别文本复制到剪贴板
-   - 选择区域 → 工具栏点击 "Translate" → 识别文本自动翻译并在悬浮窗显示
+-   Normalized source text.
+-   Source language or auto-detect mode.
+-   Target language.
+-   Provider identity.
+-   Relevant provider/model options.
 
-3. **优化 Phase 4**：
-   - 多显示器支持
-   - PaddleOCR ONNX Runtime 集成 (复用现有模型)
-   - 截图编辑/标注工具 (矩形、箭头、文字)
+Do not return a cached translation for a request with materially
+different parameters.
 
-4. **配置 CI/CD**：
-   - GitHub Actions workflow `.github/workflows/desktop.yml` (ubuntu-22.04/ubuntu-24.04 矩阵)
-   - 扩展 `tests/test-matrix.json` 包含桌面端分类
-   - 新增 `pnpm test:desktop:*` 命令族 (unit/integration/e2e)
-   - 虚拟显示器 (Xvfb + Weston) E2E 测试环境
+------------------------------------------------------------------------
 
-5. **启动 Phase 5 (全功能)**：
-   - 全文翻译窗口 (复用 `src/features/full-page-translation`)
-   - 词书完整功能 (复用 `src/features/vocabulary`)
-   - 历史记录、设置窗口完善
+## 6. Configuration and Credentials
+
+### 6.1 Configuration
+
+Inspect and preserve the existing configuration schema where practical.
+Avoid breaking existing user settings without a migration plan.
+
+Configuration may include:
+
+-   Preferred provider.
+-   Source language mode.
+-   Target language.
+-   Theme preference, if supported.
+-   Provider-specific non-secret settings.
+-   UI preferences.
+
+Use the XDG configuration directory for native Linux configuration.
+
+Configuration import/export can be implemented later unless an existing
+working feature makes it inexpensive and necessary.
+
+### 6.2 API credentials
+
+API keys and tokens must not be written to:
+
+-   Plaintext TOML/JSON configuration.
+-   Source code.
+-   Test fixtures containing real secrets.
+-   Logs.
+-   Crash messages.
+-   Git history.
+
+Use the system keyring/Secret Service when available.
+
+If keyring access is unavailable, report the problem clearly. Do not
+silently fall back to storing secrets in plaintext.
+
+Tests must use fake credentials.
+
+------------------------------------------------------------------------
+
+## 7. Native GTK4 User Interface
+
+The initial UI should be intentionally simple and useful.
+
+### 7.1 Initial main window
+
+The first window should provide:
+
+-   Source language selector, including Auto Detect if supported.
+-   Target language selector.
+-   Provider selector if multiple providers are available.
+-   Text input area.
+-   Translate action.
+-   Translation result area.
+-   Copy result action.
+-   Clear input/result action.
+-   Visible loading state.
+-   Useful error and empty states.
+
+Do not spend time building elaborate animations, floating panels,
+overlay windows, or advanced navigation before the translation flow is
+reliable.
+
+### 7.2 Settings
+
+The initial settings UI should support the minimum required to use
+existing providers:
+
+-   Provider selection.
+-   API key entry and update.
+-   Credential status.
+-   Target language preference.
+-   Any provider-specific endpoint or configuration already supported by
+    the project.
+
+Use native GTK4/libadwaita patterns. Keep UI definitions and business
+logic separate.
+
+### 7.3 Accessibility and usability
+
+-   Controls need meaningful accessible labels.
+-   Keyboard navigation should work.
+-   Errors must be visible and understandable.
+-   Loading state must be communicated.
+-   The application should adapt to reasonable window sizes.
+-   Support system light/dark appearance through GTK/libadwaita
+    conventions where practical.
+
+------------------------------------------------------------------------
+
+## 8. Testing and Verification
+
+Testing must prove behavior, not merely code compilation.
+
+### 8.1 Unit tests
+
+Test pure logic such as:
+
+-   Language mapping.
+-   Text validation and normalization.
+-   Provider limit handling.
+-   Chunk splitting and reassembly.
+-   Cache key construction.
+-   Configuration parsing and defaults.
+-   Error mapping.
+
+### 8.2 Provider tests
+
+Use mock HTTP servers or mocked transports to verify:
+
+-   Request method, URL, headers, and body.
+-   Authentication behavior.
+-   Successful response parsing.
+-   Invalid response handling.
+-   HTTP error handling.
+-   Rate-limit handling.
+-   Timeout behavior.
+-   Long-text chunking.
+-   Correct chunk ordering.
+
+Never require a real API key for normal CI tests.
+
+### 8.3 Service tests
+
+Verify:
+
+-   Correct provider selection.
+-   Credential lookup behavior.
+-   Translation orchestration.
+-   Cache hits and misses.
+-   Error propagation.
+-   Stale request handling where implemented.
+
+### 8.4 GTK/application verification
+
+At minimum:
+
+-   `cargo fmt --check`
+-   `cargo check --workspace`
+-   `cargo test --workspace`
+-   `cargo clippy --workspace --all-targets -- -D warnings` (fix project
+    warnings; document justified exceptions rather than suppressing
+    broadly)
+-   `cargo build --release`
+
+Run the application on an actual supported Ubuntu desktop session and
+verify:
+
+-   Application starts.
+-   Main window renders.
+-   Input can be entered and pasted.
+-   Provider can be selected.
+-   A translation can be requested using a configured provider.
+-   The result appears correctly.
+-   Copy works.
+-   Invalid credentials and network failures show actionable errors.
+-   The UI remains responsive while a request is pending.
+-   Settings persist after restart.
+
+A successful build is not proof that the application works.
+
+Record commands, outcomes, and relevant logs in the task report. Do not
+hide GTK/GLib warnings or application errors.
+
+### 8.5 Test coverage
+
+Use coverage to identify untested behavior, not as a substitute for
+meaningful assertions. Prioritize complete behavioral coverage of
+critical logic such as chunking, provider limits, cache keys, and error
+handling. Do not write meaningless tests solely to reach an arbitrary
+percentage.
+
+------------------------------------------------------------------------
+
+## 9. Security and Privacy
+
+-   Never commit real API keys or tokens.
+-   Never log secrets.
+-   Avoid logging full translated text unless the user explicitly
+    enables a suitable diagnostic mode.
+-   Use HTTPS for remote provider requests unless an existing provider
+    has a documented, unavoidable exception.
+-   Set request timeouts.
+-   Validate configuration and provider responses.
+-   Avoid executing shell commands from provider responses or user text.
+-   Keep dependencies reasonably current, but do not perform unrelated
+    dependency upgrades during feature work.
+-   Explain any new permission or system integration before adding it.
+
+------------------------------------------------------------------------
+
+## 10. Later Architecture: Desktop Integration (Deferred)
+
+This section records future direction only. It does not authorize
+implementation during the first native translation milestone.
+
+After the native translation application is stable, the project may add
+a platform layer for Linux desktop integration.
+
+Potential future components:
+
+-   `fluentread-platform`
+-   `fluentread-ocr`
+-   `fluentread-live`
+-   GNOME Shell helper extension
+-   D-Bus interface
+-   xdg-desktop-portal integration
+-   PipeWire ScreenCast capture
+-   AT-SPI extraction
+-   Global shortcuts
+-   Overlay presentation
+
+### 10.1 Future GNOME Wayland investigation
+
+GNOME Wayland restricts what ordinary application windows can do. Do not
+assume an ordinary GTK window can arbitrarily position itself, remain
+above all windows, inspect other windows, or capture the screen.
+
+Before implementing overlays, conduct a separate feasibility
+investigation comparing:
+
+1.  Native GTK windows coordinated by a GNOME Shell extension.
+2.  GNOME Shell-rendered St widgets controlled by the Rust application
+    over D-Bus.
+
+Test actual behavior for:
+
+-   Visibility above other windows.
+-   Focus preservation.
+-   Input and click-through behavior.
+-   Alt-Tab, dock, and overview visibility.
+-   Popup placement.
+-   GNOME version compatibility.
+-   Extension restart and failure behavior.
+
+Use official GNOME, Mutter, GTK, Wayland, and portal documentation and a
+real GNOME Wayland session. Record what is verified, what is
+experimental, and what cannot be guaranteed.
+
+### 10.2 Future screen capture and accessibility
+
+If later approved:
+
+-   Use xdg-desktop-portal for supported capture workflows.
+-   Use PipeWire for ScreenCast frame delivery.
+-   Use AT-SPI where applications expose useful accessible text.
+-   Use OCR as a fallback where capture is permitted.
+-   Handle permission revocation, portal session loss, and unsupported
+    applications.
+-   Do not promise universal access to every application's content.
+
+### 10.3 Future live translation
+
+Live mode must be a separate, measured milestone. It should avoid
+repeated work on unchanged content, cancel stale requests, throttle
+capture and translation, and stop capture immediately when disabled.
+
+Do not add a continuous capture loop to the first native translation
+release.
+
+------------------------------------------------------------------------
+
+## 11. Development Workflow for Coding Agents
+
+Agents must work incrementally and report evidence.
+
+### Mode A --- Audit
+
+Use this mode first when entering an unfamiliar repository or beginning
+the migration.
+
+-   Read applicable instructions.
+-   Inspect the repository.
+-   Identify existing working code.
+-   Build the migration inventory.
+-   Identify blockers and risks.
+-   Do not modify files during the initial audit.
+
+Deliver a concise report with exact paths and evidence.
+
+### Mode B --- Plan
+
+Before a substantial change, specify:
+
+-   Goal.
+-   Current behavior.
+-   Proposed design.
+-   Files/modules to change.
+-   Existing code to reuse.
+-   Dependencies to add or remove.
+-   Tests.
+-   Acceptance criteria.
+-   Risks and rollback approach.
+
+Keep plans scoped to one subsystem or milestone.
+
+### Mode C --- Implement
+
+After the plan is approved:
+
+-   Make the smallest coherent change.
+-   Preserve unrelated working code.
+-   Add or update tests.
+-   Run relevant checks.
+-   Report changed files and behavior.
+-   Update documentation when architecture or user-visible behavior
+    changes.
+
+Do not combine a large migration, UI redesign, dependency upgrade, and
+packaging rewrite in one task.
+
+### Mode D --- Verify
+
+Report:
+
+-   Commands executed.
+-   Build result.
+-   Test result.
+-   Runtime result.
+-   Warnings/errors observed.
+-   Known limitations.
+-   Remaining work.
+
+Never claim success for a test that was not run. Distinguish mocked
+provider tests from a real API smoke test.
+
+### Stop and ask for approval when:
+
+-   A change would delete or replace a substantial existing subsystem.
+-   A change would discard existing provider behavior or user
+    configuration.
+-   A new system permission or privileged operation is required.
+-   A migration would break compatibility with existing user data.
+-   The repository's actual architecture conflicts with this document.
+-   A requested feature cannot be implemented safely or reliably with
+    the available platform APIs.
+-   A proposed change expands the scope beyond the approved milestone.
+
+Do not ask for approval for every small, reversible implementation
+detail. Use engineering judgment within the approved scope.
+
+------------------------------------------------------------------------
+
+## 12. Scope Control and Repository Hygiene
+
+-   Work only in the relevant project checkout.
+-   Do not modify parent workspaces or unrelated repositories.
+-   Do not delete the legacy Tauri implementation until migration parity
+    has been reviewed and deletion is explicitly approved.
+-   Do not commit generated build artifacts.
+-   Do not change application identifiers, configuration locations, or
+    provider semantics casually.
+-   Do not add placeholder modules for every possible future feature.
+-   Do not create abstractions without a current use case.
+-   Do not change release versions or publish artifacts unless
+    explicitly requested.
+-   Keep documentation synchronized with the implementation.
+-   Prefer small, reviewable changes.
+
+### Source-file documentation
+
+Use idiomatic documentation for the language and file type. Rust modules
+should have useful module-level documentation where it adds context. Do
+not impose artificial long comments, a mandatory language, or repetitive
+boilerplate on every file.
+
+------------------------------------------------------------------------
+
+## 0. Phase 0: Legacy Code Cleanup (NON-NEGOTIABLE)
+
+**This phase MUST be completed before any other work begins.**
+
+### 0.1 Mandatory Cleanup Rule
+
+**Delete ALL legacy code EXCEPT the translation API source and its derivatives.**
+
+| Category | Action | Protection |
+|----------|--------|------------|
+| Tauri prototype (`desktop/`) | **DELETE ENTIRELY** | — |
+| Vue/TypeScript frontend (`desktop/src/`, `desktop/*.ts`, `desktop/*.json`) | **DELETE ENTIRELY** | — |
+| Node.js tooling (`package.json`, `pnpm-lock.yaml`, `vite.config.ts`, `tsconfig.json`, `.storybook/`) | **DELETE ENTIRELY** | — |
+| Web assets (`assets/`, `public/`, fonts, icons not used by native app) | **DELETE ENTIRELY** | — |
+| Tauri-specific Rust code (`desktop/src-tauri/`) | **DELETE ENTIRELY** | — |
+| **Translation providers** (`crates/fluentread-providers/src/*.rs`) | **PRESERVE 100%** | 🔒 **PROTECTED** |
+| **Core translation types** (`crates/fluentread-core/src/translation.rs`, `text.rs`, `language.rs`) | **PRESERVE 100%** | 🔒 **PROTECTED** |
+| **Provider registry & trait** (`crates/fluentread-providers/src/provider.rs`, `registry.rs`) | **PRESERVE 100%** | 🔒 **PROTECTED** |
+| **Service layer** (`crates/fluentread-services/src/*.rs`) | **PRESERVE 100%** | 🔒 **PROTECTED** |
+| **Config & keyring** (`crates/fluentread-services/src/config_service.rs`) | **PRESERVE 100%** | 🔒 **PROTECTED** |
+| **Cache, history, vocabulary** (`crates/fluentread-services/src/cache.rs`, `history.rs`, `vocabulary.rs`) | **PRESERVE 100%** | 🔒 **PROTECTED** |
+| **Native GTK4 app skeleton** (`crates/fluentread-app/src/*.rs`) | **PRESERVE & EXTEND** | ✅ Keep |
+| **Platform abstractions** (`crates/fluentread-platform/src/*.rs`) | **PRESERVE** (deferred features) | ⏸️ Deferred |
+| **OCR & Live crates** (`crates/fluentread-ocr/`, `crates/fluentread-live/`) | **EXCLUDE from workspace** | ⏸️ Deferred |
+
+### 0.2 Translation API Protection Boundary
+
+The following are **IMMUTABLE** during cleanup — any modification requires explicit approval:
+
+```
+crates/fluentread-providers/
+├── src/
+│   ├── lib.rs              # Public exports
+│   ├── provider.rs         # Trait & types (PROTECTED)
+│   ├── registry.rs         # Provider registry (PROTECTED)
+│   ├── error.rs            # Error types
+│   ├── deepl.rs            # DeepL provider (PROTECTED)
+│   ├── google.rs           # Google provider (PROTECTED)
+│   ├── microsoft.rs        # Microsoft provider (PROTECTED)
+│   ├── deeplx.rs           # DeepLX provider (PROTECTED)
+│   └── mymemory.rs         # MyMemory provider (PROTECTED)
+
+crates/fluentread-core/
+├── src/
+│   ├── translation.rs      # TranslationRequest/Result (PROTECTED)
+│   ├── text.rs             # TextBlock, chunking, cache_key (PROTECTED)
+│   ├── language.rs         # Language types & detector (PROTECTED)
+│   └── config.rs           # AppConfig, ProviderConfig (PROTECTED)
+
+crates/fluentread-services/
+├── src/
+│   ├── translation.rs      # TranslationBroker, TranslationClient (PROTECTED)
+│   ├── config_service.rs   # ConfigService, KeyringBackend (PROTECTED)
+│   ├── cache.rs            # TranslationCache (PROTECTED)
+│   ├── history.rs          # HistoryService (PROTECTED)
+│   ├── vocabulary.rs       # VocabularyService (PROTECTED)
+│   ├── broker.rs           # ServiceBroker (PROTECTED)
+│   └── lib.rs              # Public exports
+```
+
+### 0.3 Verification Before Proceeding
+
+After cleanup, verify **ALL** of the following pass before starting Milestone 1:
+
+```bash
+# 1. Workspace builds cleanly
+cargo check --workspace
+
+# 2. All provider tests pass (mock HTTP)
+cargo test --package fluentread-providers
+
+# 3. All service tests pass
+cargo test --package fluentread-services
+
+# 4. Core tests pass (except pre-existing heuristic detector)
+cargo test --package fluentread-core
+
+# 5. Native app builds
+cargo build --package fluentread-app
+
+# 6. No translation API files were modified
+git diff --name-only | grep -E "fluentread-(providers|core|services)" || echo "✅ Translation API intact"
+```
+
+**Do NOT proceed to Milestone 1 until all checks pass.**
 
 ---
 
-**注意**：本文件作为项目级指令，随会话持久化。会话结束后，新会话阅读此文件即可了解完整上下文、架构约束、实施路线图和当前进度，无需重复解释。
+## 13. Milestones and Definition of Done
+
+Milestones are ordered by dependency. Calendar estimates are not
+completion criteria.
+
+### Milestone 0 --- Repository and migration audit
+
+Deliverables:
+
+-   Repository inventory.
+-   Existing translator/provider inventory.
+-   Migration mapping.
+-   Current build/test baseline.
+-   Proposed native architecture.
+-   Risks and unresolved decisions.
+
+Done when the existing implementation is understood well enough to make
+a safe migration plan.
+
+### Milestone 1 --- Native Rust/GTK4 foundation
+
+Deliverables:
+
+-   Cargo workspace or a justified simpler project structure.
+-   Native GTK4/libadwaita application entry point.
+-   Main window opens and closes correctly.
+-   Application state and service wiring.
+-   Basic logging and error handling.
+-   Configuration loading/saving foundation.
+-   CI/build checks where practical.
+
+Done when the native app builds and launches on the target Ubuntu
+environment without Tauri or WebView.
+
+### Milestone 2 --- Existing translation providers
+
+Deliverables:
+
+-   Existing provider implementations inventoried.
+-   Provider adapters integrated into the native architecture.
+-   Provider registry and selection.
+-   Credential handling.
+-   Provider limit and chunking behavior preserved.
+-   Mock-based provider tests.
+
+Done when the native application can invoke at least one existing
+provider implementation and correctly handle success and failure. Add
+the remaining existing providers incrementally.
+
+### Milestone 3 --- Complete basic translation UI
+
+Deliverables:
+
+-   Text input.
+-   Source and target language controls.
+-   Provider selection.
+-   Translate action.
+-   Loading state.
+-   Result display.
+-   Copy action.
+-   Actionable errors.
+-   Responsive GTK main thread.
+
+Done when a user can enter text, translate it through a configured
+existing provider, view the result, and copy it.
+
+### Milestone 4 --- Reliability and persistence
+
+Deliverables:
+
+-   Configuration persistence.
+-   Secure credential storage.
+-   Cache integration if justified.
+-   Restart verification.
+-   Error and edge-case tests.
+-   Native application runtime verification.
+
+Done when normal use is reliable and settings/credentials behave safely
+across restarts.
+
+### Milestone 5 --- First native release candidate
+
+Deliverables:
+
+-   Release build.
+-   Installation/package plan for Ubuntu.
+-   Application metadata and icon.
+-   Clean-environment installation test.
+-   User-facing setup instructions.
+-   Known limitations documented.
+
+Done when the native translation application can be built, installed,
+launched, configured, and used on the target Ubuntu environment.
+
+### Later milestones --- Explicitly separate projects
+
+Only after Milestone 5 is accepted should the project plan:
+
+-   Translation history and vocabulary improvements.
+-   OCR and region capture.
+-   AT-SPI extraction.
+-   GNOME Shell extension and D-Bus integration.
+-   Floating overlay and global shortcut.
+-   Live translation.
+-   X11 and other compositor support.
+-   Cloud sync and additional distribution formats.
+
+Each later milestone requires its own feasibility assessment,
+architecture plan, and acceptance criteria.
+
+------------------------------------------------------------------------
+
+## 14. Current Project Status
+
+This section must reflect verified repository state. Update it when a
+milestone changes.
+
+  -----------------------------------------------------------------------
+  Area                    Status                  Evidence / notes
+  ----------------------- ----------------------- -----------------------
+  Phase 0: Legacy Cleanup ✅ **COMPLETE**         Tauri prototype (`desktop/`),
+                          (2026-12-08)           Vue/TS, Node.js tooling DELETED.
+                                                  Translation API 100% preserved.
+
+  Native Rust + GTK4      ✅ **Milestone 1 DONE**  Builds, runs, UI complete
+  application             (2026-12-08)           Translation window,
+                                                  Settings window wired.
+
+  Existing translation    ✅ **Inventoried &      5 providers (DeepL, Google,
+  providers               Integrated**           Microsoft, DeepLX, MyMemory)
+                                                  All tests passing.
+
+  Native translation flow ✅ **WORKING**         End-to-end via MyMemory
+                                                  (no API key required)
+
+  Configuration and       ✅ **Working**          TOML + keyring (oo7)
+  credentials                                  Persists across restarts
+
+  Native packaging        Deferred until app      Ubuntu first
+                          foundation works        
+
+  GNOME overlay           Deferred                Separate feasibility
+                                                  project (Phase 5+)
+
+  Global shortcuts        Deferred                Separate desktop
+                                                  integration project
+
+  Screen capture / AT-SPI Deferred                Separate desktop
+  / OCR                                           integration project
+
+  Live translation        Deferred                Requires capture and
+                                                  change-detection
+                                                  architecture
+  -----------------------------------------------------------------------
+
+Do not mark a row complete without test or runtime evidence.
+
+------------------------------------------------------------------------
+
+## 15. First Instruction to the Agent
+
+Start with **Milestone 0 --- Repository and migration audit**.
+
+The immediate objective is to answer these questions:
+
+1.  Where are the existing translation APIs and translator
+    implementations?
+2.  Which implementations already work?
+3.  Which can be reused directly from native Rust?
+4.  Which are coupled to Tauri, Vue, or frontend-specific code?
+5.  What is the smallest clean native architecture that can reuse them?
+6.  What is required to launch a GTK4/libadwaita application and perform
+    one real translation?
+7.  What configuration and credential behavior must be preserved?
+8.  What is the smallest sequence of changes that produces a working
+    native translation application?
+
+Your first report must include:
+
+-   Repository structure and relevant source paths.
+-   Existing provider inventory.
+-   Reuse/refactor/rewrite/defer migration table.
+-   Proposed native architecture and dependency direction.
+-   Build and test baseline.
+-   Concrete implementation plan for Milestones 1--3.
+-   Risks and decisions that need the project owner's approval.
+
+**Do not start implementing GNOME overlays, global shortcuts, screen
+capture, OCR, AT-SPI, or live translation during this initial work.**
+
+**Do not rewrite the whole application.**
+
+The first success condition is simple:
+
+> A user can open FluentRead as a native Rust + GTK4 application, enter
+> text, choose a target language, translate using an existing project
+> provider/API, see the result, and copy it --- with a responsive UI and
+> reliable error handling.
+
+Build this foundation correctly before expanding the project's scope.
+
+
+# Mandatory Agent Reporting and Handoff Protocol
+
+Every Claude Code agent, subagent, and Agent Team teammate working on this project MUST maintain a written task report.
+
+This requirement applies whenever an agent:
+- Completes an assigned task.
+- Reaches a meaningful implementation milestone.
+- Is asked to stop or pause.
+- Needs to hand work over to another agent.
+- Encounters a blocker that prevents further progress.
+- Finishes an investigation, audit, implementation, or review.
+
+## 1. Report Directory
+
+All reports must be stored under:
+
+`docs/agent-reports/`
+
+Each agent must use a dedicated subdirectory based on its responsibility.
+
+Examples:
+- `docs/agent-reports/rust-backend/`
+- `docs/agent-reports/translation-providers/`
+- `docs/agent-reports/gtk-interface/`
+- `docs/agent-reports/qa-review/`
+
+If no suitable directory exists, create one.
+
+## 2. Required Report Files
+
+Each agent must maintain:
+
+- `latest.md` — the most recent complete handoff report.
+- `history/` — archived reports from previous completed tasks or checkpoints.
+
+Before replacing `latest.md`, preserve the previous report in `history/`.
+
+Use descriptive, chronological filenames, for example:
+
+`2026-12-07-provider-migration.md`
+
+Never silently overwrite previous reports.
+
+## 3. Mandatory Report Contents
+
+Every report must include:
+
+1. **Task Assigned**
+   - What the agent was asked to accomplish.
+   - Assigned scope and restrictions.
+
+2. **Work Completed**
+   - What was actually completed.
+   - Clearly distinguish completed, partially completed, and uncompleted work.
+
+3. **Files Inspected**
+   - Exact repository-relative file paths.
+   - Brief explanation of what was inspected.
+
+4. **Files Modified**
+   - Exact repository-relative file paths.
+   - Describe the changes made.
+   - If none, explicitly state "No files modified."
+
+5. **Architectural Decisions**
+   - Decisions made.
+   - Reasons and trade-offs.
+   - Identify decisions that still require approval.
+
+6. **Commands and Tests**
+   - Exact commands executed.
+   - Actual results and exit status when available.
+   - Tests that passed, failed, or were not run.
+   - Never claim a test passed without executing it.
+
+7. **Errors and Blockers**
+   - Errors encountered.
+   - Unresolved problems.
+   - Workarounds attempted.
+
+8. **Unverified Assumptions**
+   - Anything inferred but not confirmed.
+   - Missing information.
+   - Areas requiring additional investigation.
+
+9. **Next Steps**
+   - Specific recommended actions.
+   - Dependencies and suggested ownership.
+   - Questions requiring the project owner's decision.
+
+## 4. Accuracy Requirements
+
+- Never fabricate files, test results, command outputs, or implementation status.
+- Never claim functionality works without verification.
+- Distinguish observed facts from assumptions and recommendations.
+- If a file was not inspected, do not claim it was inspected.
+- If a command was not executed, state that it was not executed.
+- If a test could not run, explain why.
+- Report incomplete work honestly.
+- Keep reports concise, factual, and useful for another agent.
+
+## 5. Handoff Requirements
+
+Before ending a task or handing work to another agent:
+
+1. Inspect the current Git status and relevant diff.
+2. Verify which files were changed by the current task.
+3. Record the commands and tests actually executed.
+4. Write the complete handoff report.
+5. Archive the previous report before updating `latest.md`.
+6. Tell the team lead where the report was saved.
+7. Identify anything the next agent must know before continuing.
+
+Do not start unrelated work after preparing a requested handoff.
+
+## 6. Agent Independence
+
+Each agent is responsible for documenting its own work.
+
+The team lead must not assume that another agent has completed its reporting requirement.
+
+The team lead must:
+- Collect reports from all participating agents.
+- Check that reports exist and are current.
+- Identify contradictions and unresolved dependencies.
+- Produce a consolidated project-level summary when appropriate.
+
+## 7. Reporting Is Mandatory
+
+This protocol is part of the project's development workflow, not an optional documentation suggestion.
+
+Do not consider an assigned task fully handed off until its report has been written.
+
+A report does not constitute approval to merge, commit, or continue implementation. The project owner retains final approval authority.
