@@ -108,3 +108,5 @@ instruction-model.md
 PERMISSIONS.md
 PRIVACY.md
 SYSTEM_REQUIREMENTS.md
+
+target/*
