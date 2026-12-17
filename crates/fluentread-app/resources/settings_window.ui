@@ -60,6 +60,14 @@
                       </object>
                     </child>
                     <child>
+                      <object class="GtkLabel" id="provider_status_label">
+                        <property name="label">Select a provider to see status</property>
+                        <property name="xalign">0</property>
+                        <property name="css-classes">["dim-label"]</property>
+                        <property name="wrap">True</property>
+                      </object>
+                    </child>
+                    <child>
                       <object class="GtkBox">
                         <property name="orientation">horizontal</property>
                         <property name="spacing">6</property>

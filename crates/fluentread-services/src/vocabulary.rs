@@ -1,13 +1,11 @@
 //! /home/brown-mayers/Documents/kerjaan/FluentRead/crates/fluentread-services/src/vocabulary.rs
 //! Vocabulary book service
 
-use crate::ServiceError;
 use directories::ProjectDirs;
 use fluentread_core::CoreResult;
 use parking_lot::Mutex as ParkingLotMutex;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -186,7 +184,7 @@ impl VocabularyService {
 
     pub fn review_correct(&self, id: i64) -> CoreResult<bool> {
         let entry = self.get(id)?;
-        if let Some(mut entry) = entry {
+        if let Some(entry) = entry {
             let new_mastery = match entry.mastery {
                 MasteryLevel::New => MasteryLevel::Learning,
                 MasteryLevel::Learning => MasteryLevel::Familiar,
@@ -201,7 +199,7 @@ impl VocabularyService {
 
     pub fn review_incorrect(&self, id: i64) -> CoreResult<bool> {
         let entry = self.get(id)?;
-        if let Some(mut entry) = entry {
+        if let Some(entry) = entry {
             let new_mastery = match entry.mastery {
                 MasteryLevel::Mastered => MasteryLevel::Familiar,
                 MasteryLevel::Familiar => MasteryLevel::Learning,

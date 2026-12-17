@@ -18,6 +18,8 @@ pub struct CacheEntry {
     pub created_at: u64,
     pub accessed_at: u64,
     pub access_count: u32,
+    #[serde(skip)]
+    pub access_order: u64, // Monotonically increasing for LRU ordering
 }
 
 impl CacheEntry {
@@ -43,15 +45,17 @@ impl CacheEntry {
             created_at: now,
             accessed_at: now,
             access_count: 1,
+            access_order: 0,
         }
     }
 
-    pub fn touch(&mut self) {
+    pub fn touch(&mut self, access_order: u64) {
         self.accessed_at = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_secs();
         self.access_count += 1;
+        self.access_order = access_order;
     }
 
     pub fn is_expired(&self, ttl_days: u32) -> bool {
@@ -127,6 +131,7 @@ pub struct HotCache {
     entries: HashMap<String, CacheEntry>,
     max_size: usize,
     stats: CacheStats,
+    access_counter: u64,
 }
 
 impl HotCache {
@@ -135,12 +140,14 @@ impl HotCache {
             entries: HashMap::new(),
             max_size,
             stats: CacheStats::default(),
+            access_counter: 0,
         }
     }
 
     pub fn get(&mut self, key: &str) -> Option<CacheEntry> {
         if let Some(mut entry) = self.entries.get(key).cloned() {
-            entry.touch();
+            self.access_counter += 1;
+            entry.touch(self.access_counter);
             self.entries.insert(key.to_string(), entry.clone());
             self.stats.hit_count += 1;
             Some(entry)
@@ -150,15 +157,19 @@ impl HotCache {
         }
     }
 
-    pub fn put(&mut self, entry: CacheEntry) {
+    pub fn put(&mut self, mut entry: CacheEntry) -> Option<String> {
         let key = entry.key.clone();
         let size = entry.source_text.len() + entry.translated_text.len();
 
         // Evict LRU if at capacity
-        if self.entries.len() >= self.max_size && !self.entries.contains_key(&key) {
-            self.evict_lru();
-        }
+        let evicted_key = if self.entries.len() >= self.max_size && !self.entries.contains_key(&key) {
+            self.evict_lru()
+        } else {
+            None
+        };
 
+        self.access_counter += 1;
+        entry.access_order = self.access_counter;
         self.entries.insert(key, entry);
         self.stats.total_entries = self.entries.len();
         self.stats.total_size_bytes += size as u64;
@@ -171,6 +182,8 @@ impl HotCache {
         if self.stats.oldest_entry.is_none() {
             self.stats.oldest_entry = Some(now);
         }
+
+        evicted_key
     }
 
     pub fn remove(&mut self, key: &str) -> bool {
@@ -187,20 +200,25 @@ impl HotCache {
     pub fn clear(&mut self) {
         self.entries.clear();
         self.stats = CacheStats::default();
+        self.access_counter = 0;
     }
 
     pub fn stats(&self) -> &CacheStats {
         &self.stats
     }
 
-    fn evict_lru(&mut self) {
+    /// Evict LRU entry and return its key
+    fn evict_lru(&mut self) -> Option<String> {
         if let Some((key, _)) = self
             .entries
             .iter()
-            .min_by_key(|(_, e)| e.accessed_at)
+            .min_by_key(|(_, e)| e.access_order)
             .map(|(k, v)| (k.clone(), v.clone()))
         {
             self.remove(&key);
+            Some(key)
+        } else {
+            None
         }
     }
 
@@ -217,5 +235,15 @@ impl HotCache {
             self.remove(&key);
         }
         count
+    }
+
+    /// Update the created_at timestamp of an entry (for testing)
+    pub fn update_created_at(&mut self, key: &str, created_at: u64) -> bool {
+        if let Some(entry) = self.entries.get_mut(key) {
+            entry.created_at = created_at;
+            true
+        } else {
+            false
+        }
     }
 }

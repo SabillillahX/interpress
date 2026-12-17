@@ -11,5 +11,5 @@ pub mod provider;
 pub mod registry;
 
 pub use error::ProviderError;
-pub use provider::{ProviderCapabilities, ProviderRequest, ProviderResponse, TranslationProvider};
-pub use registry::ProviderRegistry;
+pub use provider::{ProviderCapabilities, ProviderConfig, ProviderRequest, ProviderResponse, ProviderStatus, TranslationProvider};
+pub use registry::{ProviderRegistry, SharedRegistry, create_shared_registry};

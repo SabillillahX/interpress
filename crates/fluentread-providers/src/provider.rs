@@ -3,7 +3,7 @@
 
 use crate::error::ProviderError;
 use async_trait::async_trait;
-use fluentread_core::CoreResult;
+use fluentread_core::language::normalize_language_code;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -59,8 +59,14 @@ pub trait TranslationProvider: Send + Sync {
 
     fn supports_language_pair(&self, source: &str, target: &str) -> bool {
         let caps = self.capabilities();
-        caps.supported_languages.contains(&source.to_string())
-            || source == "auto" && caps.supported_languages.contains(&target.to_string())
+        let is_supported = |language: &str| {
+            let normalized = normalize_language_code(language);
+            caps.supported_languages
+                .iter()
+                .any(|supported| normalize_language_code(supported) == normalized)
+        };
+
+        is_supported(source) || normalize_language_code(source) == "auto" && is_supported(target)
     }
 }
 
@@ -73,4 +79,17 @@ pub struct ProviderConfig {
     pub model: Option<String>,
     pub enabled: bool,
     pub custom_params: HashMap<String, String>,
+}
+
+/// Provider status for UI display
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProviderStatus {
+    /// Provider is registered, enabled, and has required credentials
+    Ready,
+    /// Provider is registered but disabled in config
+    Disabled,
+    /// Provider is registered and enabled but missing required API key
+    Unconfigured { reason: String },
+    /// Provider is not registered in the registry
+    NotRegistered,
 }

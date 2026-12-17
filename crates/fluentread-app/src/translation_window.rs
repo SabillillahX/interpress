@@ -2,21 +2,28 @@
 //! Main translation window UI
 
 use fluentread_core::config::TargetLanguage;
+use fluentread_providers::SharedRegistry;
 use fluentread_services::TranslationClient;
 use gtk4::prelude::*;
 use gtk4::{self as gtk, gdk, glib};
 use libadwaita as adw;
+use libadwaita::prelude::ActionRowExt;
 use std::sync::Arc;
 
 /// Main translation window
+#[derive(Clone)]
 pub struct TranslationWindow {
     window: adw::Window,
     broker: Arc<TranslationClient>,
+    registry: SharedRegistry,
+    runtime: tokio::runtime::Handle,
+    request_timeout: std::time::Duration,
     source_text_view: gtk::TextView,
     target_text_view: gtk::TextView,
     source_lang_combo: gtk::ComboBoxText,
     target_lang_combo: gtk::ComboBoxText,
     provider_combo: gtk::ComboBoxText,
+    provider_row: adw::ActionRow,
     translate_button: gtk::Button,
     copy_button: gtk::Button,
     clear_button: gtk::Button,
@@ -25,7 +32,13 @@ pub struct TranslationWindow {
 }
 
 impl TranslationWindow {
-    pub fn new(app: &adw::Application, broker: Arc<TranslationClient>) -> anyhow::Result<Self> {
+    pub fn new(
+        app: &adw::Application,
+        broker: Arc<TranslationClient>,
+        registry: SharedRegistry,
+        runtime: tokio::runtime::Handle,
+        request_timeout: std::time::Duration,
+    ) -> anyhow::Result<Self> {
         // Load UI from resource
         let builder =
             gtk::Builder::from_resource("/org/fluentread/fluentread/translation_window.ui");
@@ -51,6 +64,9 @@ impl TranslationWindow {
         let provider_combo: gtk::ComboBoxText = builder
             .object("provider_combo")
             .ok_or_else(|| anyhow::anyhow!("Missing provider_combo"))?;
+        let provider_row: adw::ActionRow = builder
+            .object("provider_row")
+            .ok_or_else(|| anyhow::anyhow!("Missing provider_row"))?;
         let translate_button: gtk::Button = builder
             .object("translate_button")
             .ok_or_else(|| anyhow::anyhow!("Missing translate_button"))?;
@@ -80,18 +96,24 @@ impl TranslationWindow {
         populate_language_combo(&source_lang_combo, true);
         populate_language_combo(&target_lang_combo, false);
 
-        // Populate provider combo (will be updated from broker)
-        provider_combo.append(Some("auto"), "Auto (Default)");
-        provider_combo.set_active(Some(0));
+        // Populate provider combo from registry
+        populate_provider_combo(&provider_combo, &registry);
+
+        // Update initial provider status
+        update_provider_status(&provider_row, &provider_combo, &registry);
 
         let window = Self {
             window,
             broker,
+            registry,
+            runtime,
+            request_timeout,
             source_text_view,
             target_text_view,
             source_lang_combo,
             target_lang_combo,
             provider_combo,
+            provider_row,
             translate_button,
             copy_button,
             clear_button,
@@ -116,8 +138,18 @@ impl TranslationWindow {
         let status_label_for_clear = status_label.clone();
         let target_text_view_for_copy = self.target_text_view.clone();
 
+        // Provider combo changed - update provider status
+        let provider_combo_for_status = self.provider_combo.clone();
+        let provider_row_for_status = self.provider_row.clone();
+        let registry_for_status = self.registry.clone();
+        provider_combo_for_status.connect_changed(move |combo| {
+            update_provider_status(&provider_row_for_status, combo, &registry_for_status);
+        });
+
         // Translate button click
         let broker = self.broker.clone();
+        let runtime = self.runtime.clone();
+        let request_timeout = self.request_timeout;
         let source_text_view = self.source_text_view.clone();
         let target_text_view = self.target_text_view.clone();
         let source_lang_combo = self.source_lang_combo.clone();
@@ -132,6 +164,7 @@ impl TranslationWindow {
 
         translate_button.connect_clicked(move |_| {
             let broker = broker.clone();
+            let runtime = runtime.clone();
             let source_text_view = source_text_view.clone();
             let target_text_view = target_text_view.clone();
             let source_lang_combo = source_lang_combo.clone();
@@ -154,11 +187,19 @@ impl TranslationWindow {
                 }
 
                 // Get selected languages
-                let _source_lang = source_lang_combo
+                let source_lang = source_lang_combo
                     .active_id()
-                    .unwrap_or_else(|| "auto".into());
-                let target_lang = target_lang_combo.active_id().unwrap_or_else(|| "en".into());
-                let provider = provider_combo.active_id().filter(|s| !s.is_empty());
+                    .unwrap_or_else(|| "auto".into())
+                    .to_string();
+                let target_lang = target_lang_combo
+                    .active_id()
+                    .unwrap_or_else(|| "en".into())
+                    .to_string();
+                let provider = provider_combo
+                    .active_id()
+                    .filter(|s| !s.is_empty())
+                    .filter(|s| s != "auto");
+                let provider = provider.map(|provider| provider.to_string());
 
                 // Disable UI during translation
                 translate_button.set_sensitive(false);
@@ -166,10 +207,32 @@ impl TranslationWindow {
                 spinner.start();
                 status_label.set_text("Translating...");
 
-                // Perform translation
-                let result = broker
-                    .translate(text, &target_lang, provider.as_deref())
-                    .await;
+                let text = text.to_string();
+                let result = match runtime
+                    .spawn(async move {
+                        tokio::time::timeout(
+                            request_timeout,
+                            broker.translate(
+                                &text,
+                                &source_lang,
+                                &target_lang,
+                                provider.as_deref(),
+                            ),
+                        )
+                        .await
+                        .map_err(|_| {
+                            format!(
+                                "Translation request timed out after {} seconds",
+                                request_timeout.as_secs()
+                            )
+                        })?
+                        .map_err(|error| error.to_string())
+                    })
+                    .await
+                {
+                    Ok(result) => result,
+                    Err(error) => Err(format!("Translation task failed: {}", error)),
+                };
 
                 // Re-enable UI
                 spinner.stop();
@@ -238,6 +301,13 @@ impl TranslationWindow {
     pub fn show(&self) {
         self.window.present();
     }
+
+    /// Refresh the provider combo box from the registry
+    pub fn refresh_provider_combo(&self) {
+        populate_provider_combo(&self.provider_combo, &self.registry);
+        // Update provider status after refresh
+        update_provider_status(&self.provider_row, &self.provider_combo, &self.registry);
+    }
 }
 
 /// Populate language combo box with available languages
@@ -259,4 +329,68 @@ fn populate_language_combo(combo: &gtk::ComboBoxText, include_auto: bool) {
         // Default to English for target
         combo.set_active_id(Some("en"));
     }
+}
+
+/// Populate provider combo box from registry
+fn populate_provider_combo(
+    combo: &gtk::ComboBoxText,
+    registry: &fluentread_providers::SharedRegistry,
+) {
+    use futures::executor::block_on;
+
+    // Clear existing items (remove up to 10 items - enough for our use case)
+    for _ in 0..10 {
+        combo.remove(0);
+    }
+
+    // Add "Auto (Default)" option
+    combo.append(Some("auto"), "Auto (Default)");
+
+    // Get providers from registry (blocking read since we're in sync init)
+    let reg = block_on(registry.read());
+    let providers = reg.list_providers();
+
+    for provider_name in providers {
+        let display_name = match provider_name.as_str() {
+            "deepl" => "DeepL",
+            "google" => "Google Translate",
+            "microsoft" => "Microsoft Translator",
+            "deeplx" => "DeepLX (Self-hosted)",
+            "mymemory" => "MyMemory (Free)",
+            _ => &provider_name,
+        };
+        combo.append(Some(&provider_name), display_name);
+    }
+
+    // Set default to Auto
+    combo.set_active(Some(0));
+}
+
+/// Update provider status subtitle in the provider row
+fn update_provider_status(
+    provider_row: &adw::ActionRow,
+    provider_combo: &gtk::ComboBoxText,
+    registry: &fluentread_providers::SharedRegistry,
+) {
+    use futures::executor::block_on;
+
+    let provider_id = provider_combo.active_id().unwrap_or_default();
+    if provider_id == "auto" || provider_id.is_empty() {
+        provider_row.set_subtitle("Select a translation provider");
+        return;
+    }
+
+    let reg = block_on(registry.read());
+    let status = reg.provider_status(&provider_id);
+
+    let subtitle = match status {
+        fluentread_providers::ProviderStatus::Ready => "Ready".to_string(),
+        fluentread_providers::ProviderStatus::Disabled => "Disabled in settings".to_string(),
+        fluentread_providers::ProviderStatus::Unconfigured { reason } => {
+            format!("Not configured: {}", reason)
+        }
+        fluentread_providers::ProviderStatus::NotRegistered => "Not available".to_string(),
+    };
+
+    provider_row.set_subtitle(&subtitle);
 }

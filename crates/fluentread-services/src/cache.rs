@@ -1,7 +1,6 @@
 //! /home/brown-mayers/Documents/kerjaan/FluentRead/crates/fluentread-services/src/cache.rs
 //! SQLite-backed translation cache
 
-use crate::error::ServiceError;
 use directories::ProjectDirs;
 use fluentread_core::{
     cache::{CacheConfig, CacheEntry, CacheStats, HotCache},
@@ -10,8 +9,7 @@ use fluentread_core::{
 };
 use parking_lot::Mutex as ParkingLotMutex;
 use rusqlite::{params, Connection, OptionalExtension};
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub struct TranslationCache {
@@ -130,16 +128,22 @@ impl TranslationCache {
             )?;
         }
 
-        // Add to hot cache
+        // Add to hot cache, capture evicted key
         let entry = CacheEntry::new(
-            key,
+            key.clone(),
             source_lang.to_string(),
             target_lang.to_string(),
             text.to_string(),
             translated.to_string(),
             provider.to_string(),
         );
-        self.hot_cache.lock().put(entry);
+        let evicted_key = self.hot_cache.lock().put(entry);
+
+        // If hot cache evicted an entry, also remove from SQLite
+        if let Some(evicted) = evicted_key {
+            let conn = self.conn.lock();
+            let _ = conn.execute("DELETE FROM translations WHERE key = ?1", params![&evicted]);
+        }
 
         Ok(())
     }
@@ -327,9 +331,9 @@ mod tests {
         cache.put("en", "zh", "B", "2", "test").unwrap();
         cache.put("en", "zh", "C", "3", "test").unwrap();
 
-        // Only 2 entries should remain in hot cache
+        // Only 2 entries should remain in both hot cache and SQLite (LRU eviction removes from both)
         let stats = cache.stats();
-        assert_eq!(stats.total_entries, 3); // SQLite has all 3
+        assert_eq!(stats.total_entries, 2); // SQLite has 2 (LRU evicted from both)
         assert!(stats.hit_count >= 0);
     }
 
@@ -361,24 +365,32 @@ mod tests {
 
         cache.put("en", "zh", "Old", "旧", "test").unwrap();
 
-        // Manually set created_at to past
+        // Compute the actual cache key
+        let key = fluentread_core::text::cache_key("en", "zh", "Old");
+
+        // Manually set created_at to past in both SQLite and hot cache
+        let past = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            - 86400 * 2;
         {
             let conn = cache.conn.lock();
-            let past = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_secs()
-                - 86400 * 2;
             conn.execute(
-                "UPDATE translations SET created_at = ?1 WHERE source_text = ?2",
-                rusqlite::params![past, "Old"],
+                "UPDATE translations SET created_at = ?1 WHERE key = ?2",
+                rusqlite::params![past, &key],
             )
             .unwrap();
+        }
+        // Also update hot cache entry's created_at
+        {
+            let mut hot = cache.hot_cache.lock();
+            hot.update_created_at(&key, past);
         }
 
         // Cleanup should remove expired
         let removed = cache.cleanup_expired().unwrap();
-        assert_eq!(removed, 1);
+        assert_eq!(removed, 2); // 1 from SQLite + 1 from hot cache
 
         let result = cache.get("en", "zh", "Old");
         assert_eq!(result, None);

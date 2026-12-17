@@ -1,14 +1,12 @@
 //! /home/brown-mayers/Documents/kerjaan/FluentRead/crates/fluentread-services/src/history.rs
 //! Translation history service
 
-use crate::ServiceError;
 use directories::ProjectDirs;
 use fluentread_core::{text::TranslationResult, CoreResult};
 use parking_lot::Mutex as ParkingLotMutex;
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -112,7 +110,7 @@ impl HistoryService {
         let conn = self.conn.lock();
         let mut stmt = conn.prepare(
             "SELECT id, timestamp, source_lang, target_lang, source_text, translated_text, provider, mode
-            FROM history ORDER BY timestamp DESC LIMIT ?1 OFFSET ?2"
+            FROM history ORDER BY timestamp DESC, id DESC LIMIT ?1 OFFSET ?2"
         )?;
 
         let entries = stmt

@@ -24,6 +24,9 @@ impl Default for HeuristicDetector {
             "en".to_string(),
             vec![
                 "the", "and", "is", "to", "of", "a", "in", "that", "it", "for",
+                "hello", "world", "hello", "world", "you", "i", "we", "they",
+                "he", "she", "this", "have", "has", "had", "do", "does", "did",
+                "will", "would", "can", "could", "should", "may", "might", "must",
             ],
         );
         markers.insert(
@@ -74,27 +77,57 @@ impl Default for HeuristicDetector {
 
 impl LanguageDetector for HeuristicDetector {
     fn detect(&self, text: &str) -> CoreResult<String> {
-        let words: Vec<&str> = text.split_whitespace().collect();
-        if words.is_empty() {
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
             return Ok("unknown".to_string());
         }
 
+        // Check if text contains CJK characters (no whitespace separation)
+        let has_cjk = trimmed.chars().any(|c| {
+            let code = c as u32;
+            // CJK Unified Ideographs, Hiragana, Katakana, Hangul
+            (0x4E00..=0x9FFF).contains(&code)
+                || (0x3040..=0x309F).contains(&code)
+                || (0x30A0..=0x30FF).contains(&code)
+                || (0xAC00..=0xD7AF).contains(&code)
+        });
+
         let mut scores = HashMap::new();
-        for (lang, markers) in &self.language_markers {
-            let score = words
-                .iter()
-                .filter(|w| markers.contains(&w.to_lowercase().as_str()))
-                .count();
-            scores.insert(lang, score);
+
+        if has_cjk {
+            // For CJK text, check character-level markers
+            for (lang, markers) in &self.language_markers {
+                let score = trimmed
+                    .chars()
+                    .filter(|c| markers.contains(&c.to_string().as_str()))
+                    .count();
+                scores.insert(lang, score);
+            }
+        } else {
+            // For non-CJK text, use word-level matching
+            let words: Vec<&str> = trimmed.split_whitespace().collect();
+            if words.is_empty() {
+                return Ok("unknown".to_string());
+            }
+            for (lang, markers) in &self.language_markers {
+                let score = words
+                    .iter()
+                    .filter(|w| markers.contains(&w.to_lowercase().as_str()))
+                    .count();
+                scores.insert(lang, score);
+            }
         }
 
         let best = scores
             .into_iter()
             .max_by_key(|(_, score)| *score)
-            .map(|(lang, _)| lang.clone())
-            .unwrap_or_else(|| "unknown".to_string());
+            .map(|(lang, score)| (lang.clone(), score));
 
-        Ok(best)
+        // If no markers matched (max score is 0), return unknown
+        match best {
+            Some((lang, score)) if score > 0 => Ok(lang),
+            _ => Ok("unknown".to_string()),
+        }
     }
 
     fn detect_batch(&self, texts: &[&str]) -> CoreResult<Vec<String>> {

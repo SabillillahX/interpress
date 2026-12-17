@@ -1,6 +1,7 @@
 //! /home/brown-mayers/Documents/kerjaan/FluentRead/crates/fluentread-app/src/main.rs
 //! FluentRead Desktop - GTK4 + libadwaita native application entry point
 
+use fluentread_providers::SharedRegistry;
 use fluentread_services::{ConfigService, ServiceBroker, TranslationClient};
 use gtk4::gio;
 use gtk4::glib;
@@ -34,6 +35,15 @@ fn main() -> glib::ExitCode {
 
     info!("Starting FluentRead Desktop (Native GTK4)");
 
+    let runtime = match tokio::runtime::Runtime::new() {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            error!("Failed to create Tokio runtime: {}", error);
+            return glib::ExitCode::FAILURE;
+        }
+    };
+    let runtime_handle = runtime.handle().clone();
+
     // Create application
     let app = adw::Application::new(Some(APP_ID), gio::ApplicationFlags::HANDLES_COMMAND_LINE);
 
@@ -42,8 +52,8 @@ fn main() -> glib::ExitCode {
         setup_actions(app);
     });
 
-    app.connect_activate(|app| {
-        if let Err(e) = activate(app) {
+    app.connect_activate(move |app| {
+        if let Err(e) = activate(app, runtime_handle.clone()) {
             error!("Failed to activate application: {}", e);
         }
     });
@@ -100,12 +110,17 @@ fn setup_actions(app: &adw::Application) {
     app.set_accels_for_action("app.settings", &["<Ctrl>comma"]);
 }
 
-async fn initialize_services() -> anyhow::Result<(Arc<TranslationClient>, Arc<ConfigService>)> {
+async fn initialize_services() -> anyhow::Result<(
+    Arc<TranslationClient>,
+    Arc<ConfigService>,
+    SharedRegistry,
+    Arc<ServiceBroker>,
+)> {
     // Initialize config service
     let config_service = Arc::new(ConfigService::new().await?);
 
     // Initialize service broker
-    let broker = Arc::new(ServiceBroker::new(config_service.clone())?);
+    let broker = Arc::new(ServiceBroker::new(config_service.clone()).await?);
 
     // Initialize providers from config/keyring
     broker.initialize_providers().await?;
@@ -113,34 +128,66 @@ async fn initialize_services() -> anyhow::Result<(Arc<TranslationClient>, Arc<Co
     // Get translation client from broker
     let translation_client = broker.get_translation_client();
 
-    Ok((translation_client, config_service))
+    // Get registry
+    let registry = broker.registry.clone();
+
+    Ok((translation_client, config_service, registry, broker))
 }
 
-fn activate(app: &adw::Application) -> anyhow::Result<()> {
-    // Initialize runtime for async operations
-    let rt = tokio::runtime::Runtime::new()?;
+fn activate(app: &adw::Application, runtime: tokio::runtime::Handle) -> anyhow::Result<()> {
+    let (translation_client, config_service, registry, broker) =
+        runtime.block_on(initialize_services())?;
 
-    rt.block_on(async {
-        // Initialize services
-        let (translation_client, config_service) = initialize_services().await?;
+    let request_timeout =
+        std::time::Duration::from_secs(config_service.get().translation.timeout_secs.max(1));
+    let translation_window = TranslationWindow::new(
+        app,
+        translation_client,
+        registry,
+        runtime.clone(),
+        request_timeout,
+    )?;
+    translation_window.show();
 
-        // Create translation window
-        let translation_window = TranslationWindow::new(app, translation_client)?;
-        translation_window.show();
+    TRANSLATION_WINDOW.with(|cell| {
+        *cell.borrow_mut() = Some(translation_window);
+    });
 
-        // Create settings window (hidden by default)
-        let settings_window = SettingsWindow::new(app, config_service.clone())?;
+    let broker_for_callback = broker.clone();
+    let runtime_for_callback = runtime.clone();
+    let on_settings_saved = Arc::new(move || {
+        let broker = broker_for_callback.clone();
+        let runtime = runtime_for_callback.clone();
+        glib::spawn_future_local(async move {
+            match runtime
+                .spawn(async move { broker.initialize_providers().await })
+                .await
+            {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => {
+                    tracing::error!("Failed to re-initialize providers: {}", error);
+                    return;
+                }
+                Err(error) => {
+                    tracing::error!("Provider initialization task failed: {}", error);
+                    return;
+                }
+            }
 
-        // Store references in thread-local storage for action handlers
-        TRANSLATION_WINDOW.with(|cell| {
-            *cell.borrow_mut() = Some(translation_window);
+            TRANSLATION_WINDOW.with(|cell| {
+                if let Some(translation_window) = cell.borrow().as_ref() {
+                    translation_window.refresh_provider_combo();
+                }
+            });
         });
-        SETTINGS_WINDOW.with(|cell| {
-            *cell.borrow_mut() = Some(settings_window);
-        });
+    });
 
-        Ok::<(), anyhow::Error>(())
-    })?;
+    let settings_window =
+        SettingsWindow::new(app, config_service, Some(on_settings_saved), runtime)?;
+
+    SETTINGS_WINDOW.with(|cell| {
+        *cell.borrow_mut() = Some(settings_window);
+    });
 
     Ok(())
 }

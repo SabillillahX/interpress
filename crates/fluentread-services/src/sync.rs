@@ -1,7 +1,6 @@
 //! /home/brown-mayers/Documents/kerjaan/FluentRead/crates/fluentread-services/src/sync.rs
 //! Cloud sync service (Google Drive / WebDAV)
 
-use crate::ServiceError;
 use fluentread_core::CoreResult;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;

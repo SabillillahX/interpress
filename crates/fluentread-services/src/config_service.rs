@@ -1,10 +1,8 @@
 //! /home/brown-mayers/Documents/kerjaan/FluentRead/crates/fluentread-services/src/config_service.rs
 //! Configuration service with keyring-backed secrets
 
-use crate::ServiceError;
 use async_trait::async_trait;
-use directories::ProjectDirs;
-use fluentread_core::{AppConfig, CoreError, CoreResult, TargetLanguage};
+use fluentread_core::{AppConfig, CoreResult, TargetLanguage};
 use oo7::{Keyring, Secret};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -30,6 +28,42 @@ impl RealKeyring {
             keyring: Keyring::new().await?,
         })
     }
+}
+
+fn load_deepl_api_key_from_env() -> Option<String> {
+    if let Ok(key) = std::env::var("DEEPL_API") {
+        let trimmed = key.trim();
+        if !trimmed.is_empty() {
+            return Some(trimmed.to_string());
+        }
+    }
+
+    let env_paths = [
+        std::env::current_dir().ok()?.join(".env"),
+        std::path::PathBuf::from("/home/brown-mayers/Documents/kerjaan/FluentRead/.env"),
+    ];
+
+    for path in &env_paths {
+        if let Ok(content) = std::fs::read_to_string(path) {
+            for line in content.lines() {
+                let line = line.trim();
+                if line.is_empty() || line.starts_with('#') {
+                    continue;
+                }
+                if let Some(val) = line.strip_prefix("DEEPL_API") {
+                    let val = val.trim_start();
+                    if let Some(raw_key) = val.strip_prefix('=') {
+                        let clean_key = raw_key.trim().trim_matches('"').trim_matches('\'');
+                        if !clean_key.is_empty() {
+                            return Some(clean_key.to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    None
 }
 
 #[async_trait]
@@ -102,6 +136,7 @@ impl KeyringBackend for MockKeyring {
 pub struct ConfigService {
     config: Arc<RwLock<AppConfig>>,
     keyring: Arc<dyn KeyringBackend>,
+    config_path: Option<PathBuf>, // For testing: custom config file path
 }
 
 impl ConfigService {
@@ -109,10 +144,20 @@ impl ConfigService {
         let config = AppConfig::load()?;
         let keyring = Arc::new(RealKeyring::new().await?);
 
-        Ok(Self {
+        let service = Self {
             config: Arc::new(RwLock::new(config)),
-            keyring,
-        })
+            keyring: keyring.clone(),
+            config_path: None,
+        };
+
+        // Try to load DeepL API key from .env if not already in keyring
+        if let Ok(None) = service.get_provider_api_key("deepl").await {
+            if let Some(api_key) = load_deepl_api_key_from_env() {
+                let _ = service.set_provider_api_key("deepl", &api_key).await;
+            }
+        }
+
+        Ok(service)
     }
 
     /// Create a ConfigService for testing with a mock keyring and temporary config directory
@@ -132,6 +177,7 @@ impl ConfigService {
         Ok(Self {
             config: Arc::new(RwLock::new(config)),
             keyring,
+            config_path: Some(config_path),
         })
     }
 
@@ -145,7 +191,15 @@ impl ConfigService {
     {
         let mut config = self.config.write().unwrap();
         f(&mut config);
-        config.save()?;
+
+        // Save to custom path if set (for testing), otherwise use default
+        if let Some(path) = &self.config_path {
+            std::fs::create_dir_all(path.parent().unwrap())?;
+            let content = toml::to_string_pretty(&*config)?;
+            std::fs::write(path, content)?;
+        } else {
+            config.save()?;
+        }
         Ok(())
     }
 

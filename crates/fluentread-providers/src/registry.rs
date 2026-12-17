@@ -2,8 +2,7 @@
 //! Provider registry - manages all translation providers
 
 use crate::error::ProviderError;
-use crate::provider::{ProviderCapabilities, ProviderConfig, TranslationProvider};
-use async_trait::async_trait;
+use crate::provider::{ProviderConfig, ProviderStatus, TranslationProvider};
 use fluentread_core::{text::TextBlock, CoreError, CoreResult};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -67,6 +66,39 @@ impl ProviderRegistry {
 
     pub fn set_config(&mut self, name: &str, config: ProviderConfig) {
         self.configs.insert(name.to_string(), config);
+    }
+
+    /// Get status information for a provider
+    pub fn provider_status(&self, name: &str) -> ProviderStatus {
+        if let Some(provider) = self.providers.get(name) {
+            let config = self.configs.get(name);
+            let has_api_key = config
+                .as_ref()
+                .map(|c| c.api_key.is_some())
+                .unwrap_or(false);
+            let requires_api_key = provider.capabilities().requires_api_key;
+            let enabled = config.map(|c| c.enabled).unwrap_or(false);
+
+            if !enabled {
+                ProviderStatus::Disabled
+            } else if requires_api_key && !has_api_key {
+                ProviderStatus::Unconfigured {
+                    reason: "API key required but not configured".to_string(),
+                }
+            } else {
+                ProviderStatus::Ready
+            }
+        } else {
+            ProviderStatus::NotRegistered
+        }
+    }
+
+    /// Get status for all registered providers
+    pub fn all_provider_status(&self) -> Vec<(String, ProviderStatus)> {
+        self.providers
+            .keys()
+            .map(|name| (name.clone(), self.provider_status(name)))
+            .collect()
     }
 
     pub fn enabled_providers(&self) -> Vec<Arc<dyn TranslationProvider>> {
@@ -159,6 +191,22 @@ mod tests {
             target_lang: target_lang.to_string(),
             options: HashMap::new(),
         }
+    }
+
+    #[test]
+    fn test_auto_source_supports_normalized_simplified_chinese() {
+        let provider = DeepLProvider::new(&ProviderConfig {
+            name: "deepl".to_string(),
+            api_key: Some("test-api-key".to_string()),
+            endpoint: None,
+            model: None,
+            enabled: true,
+            custom_params: HashMap::new(),
+        })
+        .unwrap();
+
+        assert!(provider.supports_language_pair("auto", "zh"));
+        assert!(provider.supports_language_pair("auto", "zh-Hans"));
     }
 
     // Mock provider that always succeeds

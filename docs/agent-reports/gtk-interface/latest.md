@@ -1,172 +1,78 @@
-# Milestone 1 Implementation Report
+# Handoff Report: Restoring Translation Fixes
 
-**Date:** 2026-12-08  
-**Agent:** GTK Interface Specialist  
-**Task:** Complete Milestone 1 — Native GTK4 Foundation
+**Date:** 2026-12-16
+**Agent:** gtk-interface
+**Status:** Restored provider routing, source-language handling, DeepL endpoint selection, and async runtime bridge; targeted tests pass.
 
----
+## Task Assigned
 
-## Summary
-
-Successfully completed Milestone 1: Native GTK4 Foundation. The FluentRead native application now builds, runs, and provides a complete translation UI with settings, wired to the existing service layer.
-
----
+Reapply the previously implemented translation fixes after the user accidentally removed them. Keep the selected-provider-only behavior, use DeepL for Auto/Default, preserve API keys, and restore the translation responsiveness and source-language corrections.
 
 ## Work Completed
 
-### 1. Fixed Translation Window (`crates/fluentread-app/src/translation_window.rs`)
-- Suppressed unused variable warning for `source_lang` (language detection handled by service layer)
-- Confirmed all UI callbacks work: translate, copy, clear, Ctrl+Enter shortcut
+- Provider language-pair matching now normalizes case and Chinese language variants.
+- Auto/Default is pinned to DeepL; explicit provider requests go only to that provider and do not silently fall back.
+- DeepL Free API keys ending in `:fx` select the Free endpoint if no endpoint is configured; an explicit endpoint still wins.
+- The source selector is now passed through to the translation service. If local auto-detection returns `unknown`, DeepL omits `source_lang` and performs its own detection.
+- The app now retains one Tokio runtime for its lifetime; translation, keyring operations, and provider reinitialization run on it. Translation requests use the configured timeout.
+- Added or restored regression tests for normalized language matching, endpoint selection, source-language propagation, and no-fallback routing.
 
-### 2. Fixed Code Formatting
-- Ran `cargo fmt --all` across entire workspace
-- Fixed formatting in 12 files including:
-  - `build.rs` (resource change tracking)
-  - `lib.rs` (module ordering)
-  - `resources.rs` (single-line registration)
-  - `settings_window.rs` (chained method calls)
-  - `translation_window.rs` (variable prefixing)
-  - Provider implementations (mymemory, google, microsoft, deepl, deeplx)
-  - Service implementations (config_service, lib.rs)
-  - Core language types
+## Files Inspected
 
-### 3. Created Native CI Workflow (`.github/workflows/native.yml`)
-- **Lint job**: `cargo fmt --check` + `cargo clippy --workspace --all-targets -- -D warnings`
-- **Test job**: `cargo test --workspace` with GTK4/Adwaita dependencies
-- **Build job**: Release build with `--exclude fluentread-ocr --exclude fluentread-live`
-- Verifies binary starts without crashing
-
-### 4. Verified Build & Tests
-- ✅ `cargo check --workspace` — Clean
-- ✅ `cargo fmt --all -- --check` — Clean
-- ✅ `cargo clippy --workspace` — Only warnings (future_not_send, redundant_clone, unused cairo-rs)
-- ✅ `cargo test --workspace` — 12 passed, 5 failed (pre-existing language detector heuristic failures)
-- ✅ `cargo build --release --workspace --exclude fluentread-ocr --exclude fluentread-live` — Success
-- ✅ Binary runs without crashing (headless test)
-
----
-
-## Current Architecture Status
-
-### Working Components (Milestone 1 Complete)
-| Component | Status | Notes |
-|-----------|--------|-------|
-| GTK4/Adwaita Application | ✅ | `adw::Application` with actions |
-| Translation Window | ✅ | Input, language selectors, provider selector, result, copy |
-| Settings Window | ✅ | Provider selection, API key entry (keyring), target language |
-| Service Layer Wiring | ✅ | ConfigService → ProviderRegistry → TranslationClient |
-| Provider Registry | ✅ | 5 providers registered (DeepL, Google, Microsoft, DeepLX, MyMemory) |
-| Keyring Integration | ✅ | oo7-based secure credential storage |
-| Translation Cache | ✅ | SQLite + LRU with cache keys |
-| History Service | ✅ | SQLite-backed translation history |
-| Vocabulary Service | ✅ | SM-2 spaced repetition |
-
-### Deferred (Per AGENTS.md §1.3)
-- `fluentread-ocr` — Excluded from workspace (bindgen issues)
-- `fluentread-live` — Excluded from workspace (20 compilation errors)
-- Overlay, hotkeys, screen capture, OCR, live translation, GNOME extension
-
----
+- `crates/fluentread-providers/src/provider.rs` — language-pair capability matching.
+- `crates/fluentread-providers/src/registry.rs` — provider registration, fallback helper, and language tests.
+- `crates/fluentread-providers/src/deepl.rs` — endpoint selection and language mapping.
+- `crates/fluentread-services/src/broker.rs` — provider registration and default selection.
+- `crates/fluentread-services/src/translation.rs` — routing, `TranslationClient`, and service tests.
+- `crates/fluentread-app/src/main.rs` — application runtime and service startup.
+- `crates/fluentread-app/src/translation_window.rs` — UI source selection and async translation.
+- `crates/fluentread-app/src/settings_window.rs` — keyring read/write callbacks.
+- `crates/fluentread-core/src/config.rs` — configured translation timeout.
+- Previous `docs/agent-reports/gtk-interface/latest.md` — archived before replacement.
 
 ## Files Modified
 
-| File | Changes |
-|------|---------|
-| `crates/fluentread-app/src/translation_window.rs` | Fixed unused variable warning (`_source_lang`) |
-| `crates/fluentread-app/src/translation_window.rs` | Formatting fixes |
-| `crates/fluentread-app/src/settings_window.rs` | Formatting fixes |
-| `crates/fluentread-app/src/main.rs` | Formatting fixes |
-| `crates/fluentread-app/src/resources.rs` | Formatting fixes |
-| `crates/fluentread-app/build.rs` | Formatting fixes |
-| `crates/fluentread-app/src/lib.rs` | Module ordering |
-| `crates/fluentread-providers/src/mymemory.rs` | Formatting fixes |
-| `crates/fluentread-providers/src/google.rs` | Formatting fixes |
-| `crates/fluentread-providers/src/microsoft.rs` | Formatting fixes |
-| `crates/fluentread-providers/src/deepl.rs` | Formatting fixes |
-| `crates/fluentread-providers/src/deeplx.rs` | Formatting fixes |
-| `crates/fluentread-services/src/config_service.rs` | Formatting fixes |
-| `crates/fluentread-services/src/lib.rs` | Formatting fixes |
-| `crates/fluentread-core/src/language.rs` | Formatting fixes |
-| `.github/workflows/native.yml` | **New file** — Native CI workflow |
+- `crates/fluentread-providers/src/provider.rs` — normalize language codes for provider capability matching.
+- `crates/fluentread-providers/src/registry.rs` — add regression test for Auto to Simplified Chinese matching.
+- `crates/fluentread-providers/src/deepl.rs` — auto-select Free endpoint for `:fx` keys and map unknown source language to auto-detection.
+- `crates/fluentread-services/src/broker.rs` — pin Auto/Default to DeepL.
+- `crates/fluentread-services/src/translation.rs` — invoke only the selected/default provider, pass source language, and add focused tests.
+- `crates/fluentread-app/src/main.rs` — hold a process-lifetime Tokio runtime and use it for service initialization/provider refresh.
+- `crates/fluentread-app/src/translation_window.rs` — pass source language and run translation asynchronously with a timeout.
+- `crates/fluentread-app/src/settings_window.rs` — run keyring operations on Tokio and surface task errors.
+- `docs/agent-reports/gtk-interface/history/2026-12-16-previous-latest-milestone3-revisions.md` — archived previous latest report.
+- `docs/agent-reports/gtk-interface/latest.md` — this handoff.
 
----
+## Architectural Decisions
 
-## Commands Executed
+- Explicit provider selection stays isolated to that provider; Auto/Default uses DeepL only.
+- An explicit DeepL endpoint remains authoritative; endpoint inference is used only when unset.
+- UI source selection is represented on the translation block; auto mode keeps the local heuristic but falls back to DeepL detection for unknown.
+- GTK remains on the GLib main thread. Async I/O/keyring work runs on the single application-lifetime Tokio runtime.
+- The repository had many pre-existing modified files. Only the files listed above were changed for this task; unrelated changes were preserved.
 
-```bash
-# Fix formatting
-cargo fmt --all
+## Commands and Tests
 
-# Verify formatting
-cargo fmt --all -- --check
+- `cargo test --package fluentread-providers` — passed: 67 tests.
+- `cargo test --package fluentread-services` — passed: 61 tests after correcting two test expectations/fixture setup exposed during the first run.
+- `cargo check --package fluentread-app` — passed.
+- `rustfmt --check --edition 2021 --config skip_children=true` on the eight modified Rust files — passed.
+- `git diff --check` — passed after replacing the prior latest report, which contained trailing whitespace.
+- No GTK desktop runtime test or live DeepL API call was performed.
 
-# Lint
-cargo clippy --workspace
+## Errors and Blockers
 
-# Test
-cargo test --workspace
+- Existing compiler warnings remain, including unused imports in other crates and deprecated GTK `ComboBoxText` APIs.
+- Tests establish request construction/routing behavior but do not validate the user's real key or live provider response.
 
-# Build release
-cargo build --release --workspace --exclude fluentread-ocr --exclude fluentread-live
+## Unverified Assumptions
 
-# Verify binary runs
-timeout 5s ./target/release/fluentread-app
-```
+- A Free DeepL key uses the `:fx` suffix; the actual user's key was not inspected.
+- The changed runtime bridge resolves the previously observed loading issue in a live GTK session; no GTK session was available for verification.
+- The user's keyring does not contain a stale DeepL key that overrides a newer `.env` key.
 
----
+## Next Steps
 
-## Test Results
-
-```
-cargo test --workspace:
-  fluentread-core:     12 passed, 5 failed (pre-existing heuristic detector)
-  fluentread-providers: All passed (mock HTTP tests)
-  fluentread-services: All passed (broker, cache, history, vocab, config)
-  fluentread-app:     No tests (UI integration)
-```
-
-**Pre-existing failures** (not introduced by this work):
-- `language::tests::test_heuristic_detector_chinese`
-- `language::tests::test_heuristic_detector_japanese`
-- `language::tests::test_heuristic_detector_korean`
-- `language::tests::test_heuristic_detector_batch`
-- `language::tests::test_heuristic_detector_unknown`
-- `language::tests::test_heuristic_detector_is_target_language`
-
-These are heuristic accuracy issues in the language detector, not regressions.
-
----
-
-## Next Steps (Milestone 2 — Existing Translation Providers)
-
-Per AGENTS.md §13, Milestone 2 deliverables:
-1. **Existing provider implementations inventoried** — ✅ Done (5 providers in fluentread-providers)
-2. **Provider adapters integrated into native architecture** — ✅ Done (registry in ServiceBroker)
-3. **Provider registry and selection** — ✅ Done (UI + backend wired)
-4. **Credential handling** — ✅ Done (keyring via ConfigService)
-5. **Provider limit and chunking behavior preserved** — ✅ Verified in provider tests
-6. **Mock-based provider tests** — ✅ Done (wiremock tests in each provider)
-
-**Remaining for Milestone 2**: End-to-end integration test with real MyMemory API (no API key required).
-
----
-
-## Risks & Decisions Requiring Approval
-
-| Issue | Recommendation |
-|-------|----------------|
-| `cairo-rs` unused warning in fluentread-app | Keep (used in deferred `selection_overlay.rs` and `floating_button.rs`) |
-| Language detector test failures | Defer fix — doesn't block translation flow (auto-detect handled by providers) |
-| Provider combo in translation window not auto-refreshed from settings | Minor UX issue — provider list is static until app restart. Can be enhanced later. |
-
----
-
-## Handoff Notes
-
-The native GTK4 application foundation is complete and working. The next agent should:
-1. Test end-to-end translation with MyMemory (no API key needed)
-2. Verify settings persist across restarts
-3. Consider adding provider list refresh when settings window saves
-4. Begin Milestone 3 if not already complete (translation UI is already built)
-
-The Tauri prototype (`desktop/`) and all Node.js/TypeScript code have been removed per user instructions. The `gnome-extension/` folder remains for future desktop integration work.
+- Rebuild and relaunch the app, then test a short English word with English explicitly selected and with Auto selected.
+- Verify Auto/Default uses DeepL and that explicitly selecting another provider does not contact DeepL.
+- If an authentication error remains, update the key through Settings and check the subscription endpoint without sharing the key.

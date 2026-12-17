@@ -68,6 +68,7 @@
             <child>
               <object class="AdwActionRow" id="provider_row">
                 <property name="title">Provider</property>
+                <property name="subtitle">Select a translation provider</property>
                 <property name="activatable">False</property>
                 <child>
                   <object class="GtkComboBoxText" id="provider_combo"/>

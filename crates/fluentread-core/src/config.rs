@@ -16,6 +16,8 @@ pub struct AppConfig {
     pub ocr: OcrConfig,
     pub ui: UiConfig,
     pub advanced: AdvancedConfig,
+    #[serde(skip)]
+    pub(crate) custom_config_path: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -123,6 +125,8 @@ impl Default for AppConfig {
         hotkeys.insert(HotkeyAction::OpenSettings, "<Primary><Shift>S".to_string());
 
         let mut providers = HashMap::new();
+        // Only MyMemory is enabled by default (works without API key)
+        // Other providers are disabled until user configures API keys
         providers.insert(
             "deepl".to_string(),
             ProviderConfig {
@@ -138,7 +142,7 @@ impl Default for AppConfig {
                 api_key: None,
                 endpoint: None,
                 model: None,
-                enabled: true,
+                enabled: false,
             },
         );
         providers.insert(
@@ -147,7 +151,7 @@ impl Default for AppConfig {
                 api_key: None,
                 endpoint: None,
                 model: None,
-                enabled: true,
+                enabled: false,
             },
         );
         providers.insert(
@@ -156,7 +160,7 @@ impl Default for AppConfig {
                 api_key: None,
                 endpoint: Some("http://localhost:1188".to_string()),
                 model: None,
-                enabled: true,
+                enabled: false,
             },
         );
         providers.insert(
@@ -217,12 +221,17 @@ impl Default for AppConfig {
                 proxy: None,
                 experimental_features: HashMap::new(),
             },
+            custom_config_path: None,
         }
     }
 }
 
 impl AppConfig {
     pub fn config_dir() -> CoreResult<PathBuf> {
+        // Allow override via environment variable for testing
+        if let Ok(dir) = std::env::var("FLUENTREAD_CONFIG_DIR") {
+            return Ok(PathBuf::from(dir));
+        }
         ProjectDirs::from("org", "fluentread", "fluentread")
             .map(|dirs| dirs.config_dir().to_path_buf())
             .ok_or_else(|| {
