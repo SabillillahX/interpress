@@ -3,31 +3,17 @@
   <requires lib="gtk4" version="4.10"/>
   <requires lib="libadwaita" version="1.4"/>
 
-  <object class="AdwWindow" id="settings_window">
+  <object class="GtkApplicationWindow" id="settings_window">
     <property name="default-width">500</property>
     <property name="default-height">400</property>
     <property name="icon-name">org.fluentread.FluentRead</property>
+    <property name="decorated">True</property>
+    <property name="resizable">True</property>
 
     <child>
       <object class="AdwToolbarView">
         <property name="vexpand">True</property>
         <property name="hexpand">True</property>
-
-        <child>
-          <object class="AdwHeaderBar">
-            <property name="title-widget">
-              <object class="AdwWindowTitle">
-                <property name="title">Settings</property>
-              </object>
-            </property>
-            <child type="end">
-              <object class="GtkButton" id="save_button">
-                <property name="label">Save</property>
-                <property name="css-classes">["suggested-action"]</property>
-              </object>
-            </child>
-          </object>
-        </child>
 
         <child>
           <object class="GtkScrolledWindow">
@@ -42,14 +28,14 @@
                 <property name="margin-start">12</property>
                 <property name="margin-end">12</property>
 
-                <!-- Provider Group -->
+                <!-- Provider configuration -->
                 <child>
                   <object class="GtkBox">
                     <property name="orientation">vertical</property>
                     <property name="spacing">12</property>
                     <child>
                       <object class="GtkLabel">
-                        <property name="label">Translation Provider</property>
+                        <property name="label">Default Provider</property>
                         <property name="xalign">0</property>
                         <property name="css-classes">["heading"]</property>
                       </object>
@@ -57,6 +43,44 @@
                     <child>
                       <object class="GtkComboBoxText" id="provider_combo">
                         <property name="hexpand">True</property>
+                      </object>
+                    </child>
+                    <child>
+                      <object class="GtkLabel">
+                        <property name="label">Manage Provider</property>
+                        <property name="xalign">0</property>
+                        <property name="css-classes">["heading"]</property>
+                      </object>
+                    </child>
+                    <child>
+                      <object class="GtkComboBoxText" id="managed_provider_combo">
+                        <property name="hexpand">True</property>
+                      </object>
+                    </child>
+                    <child>
+                      <object class="GtkBox">
+                        <property name="orientation">horizontal</property>
+                        <property name="spacing">12</property>
+                        <child>
+                          <object class="GtkLabel">
+                            <property name="label">Provider enabled</property>
+                            <property name="xalign">0</property>
+                            <property name="hexpand">True</property>
+                          </object>
+                        </child>
+                        <child>
+                          <object class="GtkSwitch" id="provider_enabled_switch">
+                            <property name="valign">center</property>
+                          </object>
+                        </child>
+                      </object>
+                    </child>
+                    <child>
+                      <object class="GtkLabel">
+                        <property name="label">Disabled providers are unavailable for translation</property>
+                        <property name="xalign">0</property>
+                        <property name="wrap">True</property>
+                        <property name="css-classes">["dim-label"]</property>
                       </object>
                     </child>
                     <child>
@@ -85,6 +109,12 @@
                             <property name="placeholder-text">Enter API key</property>
                           </object>
                         </child>
+                        <child>
+                          <object class="GtkButton" id="remove_key_button">
+                            <property name="label">Remove</property>
+                            <property name="tooltip-text">Remove this provider's saved API key</property>
+                          </object>
+                        </child>
                       </object>
                     </child>
                   </object>
@@ -105,6 +135,24 @@
                         <property name="label">Languages</property>
                         <property name="xalign">0</property>
                         <property name="css-classes">["heading"]</property>
+                      </object>
+                    </child>
+                    <child>
+                      <object class="GtkBox">
+                        <property name="orientation">horizontal</property>
+                        <property name="spacing">6</property>
+                        <child>
+                          <object class="GtkLabel">
+                            <property name="label">Source Language</property>
+                            <property name="xalign">0</property>
+                            <property name="width-request">120</property>
+                          </object>
+                        </child>
+                        <child>
+                          <object class="GtkComboBoxText" id="source_lang_combo">
+                            <property name="hexpand">True</property>
+                          </object>
+                        </child>
                       </object>
                     </child>
                     <child>
@@ -147,6 +195,20 @@
             </child>
           </object>
         </child>
+      </object>
+    </child>
+  </object>
+
+  <object class="AdwHeaderBar" id="settings_header_bar">
+    <property name="title-widget">
+      <object class="AdwWindowTitle">
+        <property name="title">Settings</property>
+      </object>
+    </property>
+    <child type="end">
+      <object class="GtkButton" id="save_button">
+        <property name="label">Save</property>
+        <property name="css-classes">["suggested-action"]</property>
       </object>
     </child>
   </object>

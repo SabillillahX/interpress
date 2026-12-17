@@ -5,9 +5,11 @@ use async_trait::async_trait;
 use fluentread_core::{AppConfig, CoreResult, TargetLanguage};
 use oo7::{Keyring, Secret};
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::{Arc, RwLock};
+use std::time::{SystemTime, UNIX_EPOCH};
+use tracing::warn;
 
 /// Trait for keyring operations to enable mocking in tests
 #[async_trait]
@@ -28,42 +30,6 @@ impl RealKeyring {
             keyring: Keyring::new().await?,
         })
     }
-}
-
-fn load_deepl_api_key_from_env() -> Option<String> {
-    if let Ok(key) = std::env::var("DEEPL_API") {
-        let trimmed = key.trim();
-        if !trimmed.is_empty() {
-            return Some(trimmed.to_string());
-        }
-    }
-
-    let env_paths = [
-        std::env::current_dir().ok()?.join(".env"),
-        std::path::PathBuf::from("/home/brown-mayers/Documents/kerjaan/FluentRead/.env"),
-    ];
-
-    for path in &env_paths {
-        if let Ok(content) = std::fs::read_to_string(path) {
-            for line in content.lines() {
-                let line = line.trim();
-                if line.is_empty() || line.starts_with('#') {
-                    continue;
-                }
-                if let Some(val) = line.strip_prefix("DEEPL_API") {
-                    let val = val.trim_start();
-                    if let Some(raw_key) = val.strip_prefix('=') {
-                        let clean_key = raw_key.trim().trim_matches('"').trim_matches('\'');
-                        if !clean_key.is_empty() {
-                            return Some(clean_key.to_string());
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    None
 }
 
 #[async_trait]
@@ -107,6 +73,67 @@ impl KeyringBackend for RealKeyring {
     }
 }
 
+struct UnavailableKeyringBackend {
+    reason: String,
+}
+
+#[async_trait]
+impl KeyringBackend for UnavailableKeyringBackend {
+    async fn get_api_key(&self, _provider: &str) -> CoreResult<Option<String>> {
+        Err(unavailable_keyring_error(&self.reason))
+    }
+
+    async fn set_api_key(&self, _provider: &str, _api_key: &str) -> CoreResult<()> {
+        Err(unavailable_keyring_error(&self.reason))
+    }
+
+    async fn delete_api_key(&self, _provider: &str) -> CoreResult<()> {
+        Err(unavailable_keyring_error(&self.reason))
+    }
+}
+
+fn unavailable_keyring_error(reason: &str) -> fluentread_core::CoreError {
+    fluentread_core::CoreError::Config(format!(
+        "System credential storage is unavailable: {}",
+        reason
+    ))
+}
+
+fn load_config(path: &Path) -> CoreResult<(AppConfig, Option<String>)> {
+    if !path.exists() {
+        return Ok((AppConfig::default(), None));
+    }
+
+    let content = std::fs::read_to_string(path)?;
+    match toml::from_str(&content) {
+        Ok(config) => Ok((config, None)),
+        Err(_) => {
+            let timestamp = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos();
+            let backup_path = path.with_extension(format!("toml.corrupt-{timestamp}"));
+            std::fs::rename(path, &backup_path).map_err(|error| {
+                fluentread_core::CoreError::Config(format!(
+                    "The settings file is invalid and could not be preserved: {error}"
+                ))
+            })?;
+
+            warn!(
+                backup_path = %backup_path.display(),
+                "Invalid settings file was preserved and defaults loaded"
+            );
+            Ok((
+                AppConfig::default(),
+                Some(format!(
+                    "Settings were invalid; a copy was saved to {} and defaults are active.",
+                    backup_path.display()
+                )),
+            ))
+        }
+    }
+}
+
 /// In-memory keyring for testing
 #[derive(Default)]
 pub struct MockKeyring {
@@ -137,25 +164,39 @@ pub struct ConfigService {
     config: Arc<RwLock<AppConfig>>,
     keyring: Arc<dyn KeyringBackend>,
     config_path: Option<PathBuf>, // For testing: custom config file path
+    startup_warnings: Vec<String>,
 }
 
 impl ConfigService {
     pub async fn new() -> CoreResult<Self> {
-        let config = AppConfig::load()?;
-        let keyring = Arc::new(RealKeyring::new().await?);
+        let config_path = AppConfig::config_path()?;
+        let (config, config_warning) = load_config(&config_path)?;
+        let (keyring, keyring_warning): (Arc<dyn KeyringBackend>, Option<String>) =
+            match RealKeyring::new().await {
+                Ok(keyring) => (Arc::new(keyring), None),
+                Err(error) => {
+                    let reason = error.to_string();
+                    warn!(error = %reason, "System credential storage is unavailable");
+                    (
+                        Arc::new(UnavailableKeyringBackend {
+                            reason: reason.clone(),
+                        }),
+                        Some(format!(
+                            "System credential storage is unavailable: {reason}"
+                        )),
+                    )
+                }
+            };
 
         let service = Self {
             config: Arc::new(RwLock::new(config)),
-            keyring: keyring.clone(),
+            keyring,
             config_path: None,
+            startup_warnings: [config_warning, keyring_warning]
+                .into_iter()
+                .flatten()
+                .collect(),
         };
-
-        // Try to load DeepL API key from .env if not already in keyring
-        if let Ok(None) = service.get_provider_api_key("deepl").await {
-            if let Some(api_key) = load_deepl_api_key_from_env() {
-                let _ = service.set_provider_api_key("deepl", &api_key).await;
-            }
-        }
 
         Ok(service)
     }
@@ -164,13 +205,7 @@ impl ConfigService {
     pub async fn new_for_testing(config_dir: &std::path::Path) -> CoreResult<Self> {
         std::fs::create_dir_all(config_dir)?;
         let config_path = config_dir.join("config.toml");
-
-        let config = if config_path.exists() {
-            let content = std::fs::read_to_string(&config_path)?;
-            toml::from_str(&content)?
-        } else {
-            AppConfig::default()
-        };
+        let (config, config_warning) = load_config(&config_path)?;
 
         let keyring = Arc::new(MockKeyring::default());
 
@@ -178,7 +213,12 @@ impl ConfigService {
             config: Arc::new(RwLock::new(config)),
             keyring,
             config_path: Some(config_path),
+            startup_warnings: config_warning.into_iter().collect(),
         })
+    }
+
+    pub fn startup_warnings(&self) -> &[String] {
+        &self.startup_warnings
     }
 
     pub fn get(&self) -> AppConfig {
@@ -258,6 +298,7 @@ mod tests {
         // Modify config with various values
         config_service
             .update(|config| {
+                config.general.source_language = "fr".to_string();
                 config.general.target_language = "ja".to_string();
                 config.general.auto_detect_source = false;
                 config.general.start_on_login = true;
@@ -266,6 +307,12 @@ mod tests {
                 config.general.theme = fluentread_core::config::Theme::Dark;
 
                 config.translation.provider = "google".to_string();
+                config
+                    .translation
+                    .providers
+                    .get_mut("google")
+                    .unwrap()
+                    .enabled = true;
                 config.translation.chunk_size = 3000;
                 config.translation.timeout_secs = 60;
                 config.translation.retry_count = 5;
@@ -295,6 +342,7 @@ mod tests {
             .unwrap();
         let loaded = config_service2.get();
 
+        assert_eq!(loaded.general.source_language, "fr");
         assert_eq!(loaded.general.target_language, "ja");
         assert_eq!(loaded.general.auto_detect_source, false);
         assert_eq!(loaded.general.start_on_login, true);
@@ -306,6 +354,7 @@ mod tests {
         ));
 
         assert_eq!(loaded.translation.provider, "google");
+        assert!(loaded.translation.providers["google"].enabled);
         assert_eq!(loaded.translation.chunk_size, 3000);
         assert_eq!(loaded.translation.timeout_secs, 60);
         assert_eq!(loaded.translation.retry_count, 5);
@@ -499,5 +548,45 @@ mod tests {
 
         let content = std::fs::read_to_string(&config_path).unwrap();
         assert!(content.contains("target_language = \"ko\""));
+    }
+
+    #[tokio::test]
+    async fn test_corrupt_config_is_preserved_and_defaults_are_loaded() {
+        let temp_dir = tempdir().unwrap();
+        let config_path = temp_dir.path().join("config.toml");
+        std::fs::write(&config_path, "[general\nthis is not valid TOML").unwrap();
+
+        let service = ConfigService::new_for_testing(temp_dir.path())
+            .await
+            .unwrap();
+
+        assert_eq!(service.get().general.source_language, "auto");
+        assert_eq!(service.get().general.target_language, "en");
+        assert_eq!(service.startup_warnings().len(), 1);
+        assert!(!config_path.exists());
+
+        let preserved = std::fs::read_dir(temp_dir.path())
+            .unwrap()
+            .filter_map(Result::ok)
+            .find(|entry| entry.file_name().to_string_lossy().contains(".corrupt-"))
+            .expect("corrupt config backup should exist");
+        assert_eq!(
+            std::fs::read_to_string(preserved.path()).unwrap(),
+            "[general\nthis is not valid TOML"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_unavailable_keyring_returns_an_actionable_error() {
+        let keyring = UnavailableKeyringBackend {
+            reason: "Secret Service is not running".to_string(),
+        };
+
+        let error = keyring.get_api_key("deepl").await.unwrap_err();
+
+        assert!(error
+            .to_string()
+            .contains("System credential storage is unavailable"));
+        assert!(error.to_string().contains("Secret Service is not running"));
     }
 }

@@ -7,16 +7,40 @@ use fluentread_core::{
     text::{cache_key, TextBlock, TranslationResult},
     CoreError, CoreResult,
 };
-use fluentread_providers::{
-    provider::{ProviderRequest, TranslationProvider},
-    SharedRegistry,
-};
+use fluentread_providers::{error::ProviderError, provider::ProviderRequest, SharedRegistry};
 use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
-use std::time::Instant;
-use tokio::sync::{oneshot, Mutex};
+use std::sync::Mutex as StdMutex;
+use std::time::{Duration, Instant};
+use tokio::sync::oneshot;
+use tracing::warn;
+
+const MAX_PROVIDER_RETRIES: u32 = 5;
+
+fn is_retryable_provider_error(error: &ProviderError) -> bool {
+    match error {
+        ProviderError::Network(_) | ProviderError::Timeout | ProviderError::RateLimited { .. } => {
+            true
+        }
+        ProviderError::Http { status, .. } => *status == 429 || (500..600).contains(status),
+        ProviderError::Api { code, .. } => code
+            .parse::<u16>()
+            .is_ok_and(|status| status == 429 || (500..600).contains(&status)),
+        _ => false,
+    }
+}
+
+fn provider_retry_delay(error: &ProviderError, retry_number: u32) -> Duration {
+    if let ProviderError::RateLimited { retry_after_secs } = error {
+        return Duration::from_secs((*retry_after_secs).clamp(1, 10));
+    }
+
+    let multiplier = 1u64 << retry_number.saturating_sub(1).min(5);
+    Duration::from_millis(100 * multiplier)
+}
 
 // Test module imports
 #[cfg(test)]
@@ -24,10 +48,8 @@ use async_trait::async_trait;
 #[cfg(test)]
 use fluentread_providers::{
     provider::{ProviderConfig, ProviderResponse, TranslationResult as ProviderTranslationResult},
-    ProviderCapabilities, ProviderError, ProviderRegistry,
+    ProviderCapabilities, ProviderRegistry, TranslationProvider,
 };
-#[cfg(test)]
-use std::time::Duration;
 #[cfg(test)]
 use tempfile::tempdir;
 #[cfg(test)]
@@ -129,8 +151,28 @@ pub struct PendingRequest {
     pub blocks: Vec<TextBlock>,
     pub target_lang: String,
     pub provider: String,
-    pub sender: oneshot::Sender<CoreResult<Vec<TranslationResult>>>,
+    pub waiters: Vec<oneshot::Sender<CoreResult<Vec<TranslationResult>>>>,
     pub started_at: Instant,
+}
+
+struct PendingRequestGuard {
+    pending: Arc<StdMutex<HashMap<String, PendingRequest>>>,
+    key: String,
+}
+
+impl Drop for PendingRequestGuard {
+    fn drop(&mut self) {
+        let Ok(mut pending) = self.pending.lock() else {
+            return;
+        };
+        if let Some(request) = pending.remove(&self.key) {
+            for waiter in request.waiters {
+                let _ = waiter.send(Err(CoreError::Translation(
+                    "Pending request cancelled".to_string(),
+                )));
+            }
+        }
+    }
 }
 
 /// Translation broker - handles caching, deduplication, provider routing
@@ -139,8 +181,9 @@ pub struct TranslationBroker {
     cache: Arc<TranslationCache>,
     history: Arc<HistoryService>,
     vocabulary: Arc<VocabularyService>,
-    pending: Arc<Mutex<HashMap<String, PendingRequest>>>,
+    pending: Arc<StdMutex<HashMap<String, PendingRequest>>>,
     detector: Arc<dyn LanguageDetector>,
+    retry_count: AtomicU32,
 }
 
 impl TranslationBroker {
@@ -156,9 +199,15 @@ impl TranslationBroker {
             cache,
             history,
             vocabulary,
-            pending: Arc::new(Mutex::new(HashMap::new())),
+            pending: Arc::new(StdMutex::new(HashMap::new())),
             detector,
+            retry_count: AtomicU32::new(0),
         }
+    }
+
+    pub fn set_retry_count(&self, retry_count: u32) {
+        self.retry_count
+            .store(retry_count.min(MAX_PROVIDER_RETRIES), Ordering::Relaxed);
     }
 
     pub async fn translate(
@@ -199,53 +248,72 @@ impl TranslationBroker {
         if uncached_blocks.is_empty() {
             // All cached
             for r in &results {
-                let _ = self
+                if let Err(error) = self
                     .history
-                    .add_from_translation(r, HistoryMode::SingleClick);
+                    .add_from_translation(r, HistoryMode::SingleClick)
+                {
+                    warn!(
+                        provider = %r.provider,
+                        error = %error,
+                        "Could not persist translation history"
+                    );
+                }
             }
             return Ok(results);
         }
 
         // Deduplicate pending requests
-        let request_key = self.generate_request_key(&uncached_blocks, target_lang);
+        let request_key = self.generate_request_key(&uncached_blocks, target_lang, provider_name);
         let (sender, receiver) = oneshot::channel();
 
-        {
-            let mut pending = self.pending.lock().await;
-            if let Some(_existing) = pending.get(&request_key) {
-                // Wait for existing request
-                drop(pending);
-                return receiver.await.unwrap_or_else(|_| {
-                    Err(CoreError::Translation(
-                        "Pending request cancelled".to_string(),
-                    ))
-                });
+        let is_owner = {
+            let mut pending = self.pending.lock().expect("pending request mutex poisoned");
+            if let Some(existing) = pending.get_mut(&request_key) {
+                existing.waiters.push(sender);
+                false
+            } else {
+                pending.insert(
+                    request_key.clone(),
+                    PendingRequest {
+                        key: request_key.clone(),
+                        blocks: uncached_blocks.clone(),
+                        target_lang: target_lang.to_string(),
+                        provider: provider_name.unwrap_or("default").to_string(),
+                        waiters: vec![sender],
+                        started_at: Instant::now(),
+                    },
+                );
+                true
             }
-            pending.insert(
-                request_key.clone(),
-                PendingRequest {
-                    key: request_key.clone(),
-                    blocks: uncached_blocks.clone(),
-                    target_lang: target_lang.to_string(),
-                    provider: provider_name.unwrap_or("default").to_string(),
-                    sender,
-                    started_at: Instant::now(),
-                },
-            );
+        };
+
+        if !is_owner {
+            return receiver.await.unwrap_or_else(|_| {
+                Err(CoreError::Translation(
+                    "Pending request cancelled".to_string(),
+                ))
+            });
         }
+
+        let _pending_guard = PendingRequestGuard {
+            pending: self.pending.clone(),
+            key: request_key.clone(),
+        };
 
         let result = self
             .do_translate(uncached_blocks, target_lang, provider_name)
             .await;
 
-        let result_for_waiters = match &result {
-            Ok(v) => Ok(v.clone()),
-            Err(e) => Err(CoreError::Translation(e.to_string())),
-        };
         {
-            let mut pending = self.pending.lock().await;
+            let mut pending = self.pending.lock().expect("pending request mutex poisoned");
             if let Some(pending_req) = pending.remove(&request_key) {
-                let _ = pending_req.sender.send(result_for_waiters);
+                for waiter in pending_req.waiters {
+                    let result_for_waiter = match &result {
+                        Ok(translations) => Ok(translations.clone()),
+                        Err(error) => Err(CoreError::Translation(error.to_string())),
+                    };
+                    let _ = waiter.send(result_for_waiter);
+                }
             }
         }
 
@@ -333,10 +401,25 @@ impl TranslationBroker {
             )));
         }
 
-        let response = provider
-            .translate(request)
-            .await
-            .map_err(|e| CoreError::Translation(e.to_string()))?;
+        let retry_count = self.retry_count.load(Ordering::Relaxed);
+        let mut retries_used = 0;
+        let response = loop {
+            match provider.translate(request.clone()).await {
+                Ok(response) => break response,
+                Err(error) if retries_used < retry_count && is_retryable_provider_error(&error) => {
+                    retries_used += 1;
+                    let delay = provider_retry_delay(&error, retries_used);
+                    warn!(
+                        provider = provider.name(),
+                        retry = retries_used,
+                        wait_ms = delay.as_millis(),
+                        "Temporary translation failure; retrying"
+                    );
+                    tokio::time::sleep(delay).await;
+                }
+                Err(error) => return Err(CoreError::Translation(error.to_string())),
+            }
+        };
 
         // Store in cache and history
         for translation in &response.translations {
@@ -362,9 +445,16 @@ impl TranslationBroker {
                     provider: translation.provider.clone(),
                     cached: translation.cached,
                 };
-                let _ = self
+                if let Err(error) = self
                     .history
-                    .add_from_translation(&core_result, HistoryMode::SingleClick);
+                    .add_from_translation(&core_result, HistoryMode::SingleClick)
+                {
+                    warn!(
+                        provider = %core_result.provider,
+                        error = %error,
+                        "Could not persist translation history"
+                    );
+                }
             }
         }
 
@@ -386,13 +476,22 @@ impl TranslationBroker {
         Ok(core_results)
     }
 
-    fn generate_request_key(&self, blocks: &[TextBlock], target_lang: &str) -> String {
+    fn generate_request_key(
+        &self,
+        blocks: &[TextBlock],
+        target_lang: &str,
+        provider_name: Option<&str>,
+    ) -> String {
         let mut hasher = DefaultHasher::new();
         for block in blocks {
             block.text.hash(&mut hasher);
             block.source_lang.hash(&mut hasher);
         }
         target_lang.hash(&mut hasher);
+        provider_name
+            .filter(|&name| name != "auto")
+            .unwrap_or("default")
+            .hash(&mut hasher);
         format!("{:x}", hasher.finish())
     }
 
@@ -457,6 +556,7 @@ impl TranslationClient {
 mod tests {
     use super::*;
     use crate::{history::HistoryMode, HistoryService, TranslationCache, VocabularyService};
+    use async_trait::async_trait;
     use fluentread_core::{
         cache::CacheConfig,
         language::HeuristicDetector,
@@ -469,6 +569,7 @@ mod tests {
         },
         ProviderRegistry,
     };
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
     use std::time::Duration;
     use tempfile::tempdir;
@@ -538,6 +639,155 @@ mod tests {
             },
         );
         reg.set_default(name).unwrap();
+    }
+
+    struct FlakyProvider {
+        attempts: Arc<AtomicUsize>,
+        failures_before_success: usize,
+        delay_first_attempt: bool,
+        capabilities: ProviderCapabilities,
+    }
+
+    #[async_trait]
+    impl TranslationProvider for FlakyProvider {
+        fn name(&self) -> &str {
+            "flaky"
+        }
+
+        fn capabilities(&self) -> ProviderCapabilities {
+            self.capabilities.clone()
+        }
+
+        async fn translate(
+            &self,
+            request: ProviderRequest,
+        ) -> Result<ProviderResponse, ProviderError> {
+            let attempt = self.attempts.fetch_add(1, Ordering::SeqCst);
+            if self.delay_first_attempt && attempt == 0 {
+                tokio::time::sleep(Duration::from_secs(30)).await;
+            }
+            if attempt < self.failures_before_success {
+                return Err(ProviderError::Network("temporary test failure".to_string()));
+            }
+
+            let translations = request
+                .blocks
+                .iter()
+                .map(|block| ProviderTranslationResult {
+                    block_id: block.id.clone(),
+                    original_text: block.text.clone(),
+                    translated_text: "translated".to_string(),
+                    source_lang: block.source_lang.clone(),
+                    target_lang: request.target_lang.clone(),
+                    provider: self.name().to_string(),
+                    cached: false,
+                })
+                .collect();
+
+            Ok(ProviderResponse {
+                translations,
+                provider: self.name().to_string(),
+                latency_ms: 0,
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn transient_provider_failures_are_retried_and_then_succeed() {
+        let (registry, cache, history, vocabulary, detector, _temp_dir) = create_test_setup();
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let provider = Arc::new(FlakyProvider {
+            attempts: attempts.clone(),
+            failures_before_success: 2,
+            delay_first_attempt: false,
+            capabilities: MockProvider::new("flaky").capabilities,
+        });
+        register_mock_provider(&registry, "flaky", provider).await;
+
+        let broker = Arc::new(TranslationBroker::new(
+            registry, cache, history, vocabulary, detector,
+        ));
+        broker.set_retry_count(2);
+        let client = TranslationClient::new(broker);
+
+        let translation = client
+            .translate("hello", "en", "zh", Some("flaky"))
+            .await
+            .unwrap();
+
+        assert_eq!(translation, "translated");
+        assert_eq!(attempts.load(Ordering::SeqCst), 3);
+    }
+
+    #[tokio::test]
+    async fn cancelling_translation_cleans_pending_request_and_allows_retry() {
+        let (registry, cache, history, vocabulary, detector, _temp_dir) = create_test_setup();
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let provider = Arc::new(FlakyProvider {
+            attempts,
+            failures_before_success: 0,
+            delay_first_attempt: true,
+            capabilities: MockProvider::new("flaky").capabilities,
+        });
+        register_mock_provider(&registry, "flaky", provider).await;
+
+        let broker = Arc::new(TranslationBroker::new(
+            registry, cache, history, vocabulary, detector,
+        ));
+        let client = TranslationClient::new(broker.clone());
+
+        let cancelled = tokio::time::timeout(
+            Duration::from_millis(20),
+            client.translate("hello", "en", "zh", Some("flaky")),
+        )
+        .await;
+
+        assert!(cancelled.is_err());
+        assert!(broker.pending.lock().unwrap().is_empty());
+        assert_eq!(
+            client
+                .translate("hello", "en", "zh", Some("flaky"))
+                .await
+                .unwrap(),
+            "translated"
+        );
+    }
+
+    #[test]
+    fn only_temporary_provider_failures_are_retryable() {
+        assert!(is_retryable_provider_error(&ProviderError::Network(
+            "temporary".to_string()
+        )));
+        assert!(is_retryable_provider_error(&ProviderError::RateLimited {
+            retry_after_secs: 1
+        }));
+        assert!(is_retryable_provider_error(&ProviderError::Http {
+            status: 503,
+            body: "unavailable".to_string()
+        }));
+        assert!(!is_retryable_provider_error(
+            &ProviderError::InvalidCredentials
+        ));
+        assert!(!is_retryable_provider_error(&ProviderError::Http {
+            status: 400,
+            body: "invalid request".to_string()
+        }));
+    }
+
+    #[test]
+    fn pending_request_key_includes_provider_selection() {
+        let (registry, cache, history, vocabulary, detector, _temp_dir) = create_test_setup();
+        let broker = TranslationBroker::new(registry, cache, history, vocabulary, detector);
+        let block = create_test_block("hello", "en", "single");
+
+        assert_ne!(
+            broker.generate_request_key(std::slice::from_ref(&block), "zh", Some("deepl")),
+            broker.generate_request_key(std::slice::from_ref(&block), "zh", Some("google"))
+        );
+        assert_eq!(
+            broker.generate_request_key(std::slice::from_ref(&block), "zh", None),
+            broker.generate_request_key(std::slice::from_ref(&block), "zh", Some("auto"))
+        );
     }
 
     #[tokio::test]

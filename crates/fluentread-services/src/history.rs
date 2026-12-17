@@ -266,6 +266,31 @@ mod tests {
     }
 
     #[test]
+    fn test_history_persists_across_reopen() {
+        let temp_dir = tempdir().unwrap();
+        {
+            let history = HistoryService::new_for_testing(temp_dir.path()).unwrap();
+            history
+                .add(&create_test_entry(
+                    "Saved source",
+                    "Persisted translation",
+                    HistoryMode::SingleClick,
+                ))
+                .unwrap();
+        }
+
+        let reopened = HistoryService::new_for_testing(temp_dir.path()).unwrap();
+        let entries = reopened.get_recent(10, 0).unwrap();
+
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].source_text, "Saved source");
+        assert_eq!(entries[0].translated_text, "Persisted translation");
+        assert_eq!(entries[0].source_lang, "en");
+        assert_eq!(entries[0].target_lang, "zh");
+        assert_eq!(entries[0].provider, "test");
+    }
+
+    #[test]
     fn test_crud_delete() {
         let temp_dir = tempdir().unwrap();
         let history = HistoryService::new_for_testing(temp_dir.path()).unwrap();

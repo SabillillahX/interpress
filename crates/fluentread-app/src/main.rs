@@ -12,10 +12,12 @@ use std::ffi::OsString;
 use std::sync::Arc;
 use tracing::{error, info};
 
+mod history;
 mod resources;
 mod settings_window;
 mod translation_window;
 
+use history::HistoryWindow;
 use settings_window::SettingsWindow;
 use translation_window::TranslationWindow;
 
@@ -25,6 +27,7 @@ const APP_ID: &str = "org.fluentread.FluentRead";
 thread_local! {
     static SETTINGS_WINDOW: RefCell<Option<SettingsWindow>> = RefCell::new(None);
     static TRANSLATION_WINDOW: RefCell<Option<TranslationWindow>> = RefCell::new(None);
+    static HISTORY_WINDOW: RefCell<Option<HistoryWindow>> = RefCell::new(None);
 }
 
 fn main() -> glib::ExitCode {
@@ -97,6 +100,16 @@ fn setup_actions(app: &adw::Application) {
     });
     app.add_action(&action_settings);
 
+    let action_history = gio::SimpleAction::new("history", None);
+    action_history.connect_activate(|_action, _param| {
+        HISTORY_WINDOW.with(|cell| {
+            if let Some(history_window) = cell.borrow().as_ref() {
+                history_window.show();
+            }
+        });
+    });
+    app.add_action(&action_history);
+
     // Quit action
     let action_quit = gio::SimpleAction::new("quit", None);
     let app_clone = app.clone();
@@ -108,6 +121,7 @@ fn setup_actions(app: &adw::Application) {
     // Set accelerators
     app.set_accels_for_action("app.translate", &["<Ctrl><Shift>T"]);
     app.set_accels_for_action("app.settings", &["<Ctrl>comma"]);
+    app.set_accels_for_action("app.history", &["<Ctrl>h"]);
 }
 
 async fn initialize_services() -> anyhow::Result<(
@@ -143,6 +157,7 @@ fn activate(app: &adw::Application, runtime: tokio::runtime::Handle) -> anyhow::
     let translation_window = TranslationWindow::new(
         app,
         translation_client,
+        config_service.clone(),
         registry,
         runtime.clone(),
         request_timeout,
@@ -151,6 +166,11 @@ fn activate(app: &adw::Application, runtime: tokio::runtime::Handle) -> anyhow::
 
     TRANSLATION_WINDOW.with(|cell| {
         *cell.borrow_mut() = Some(translation_window);
+    });
+
+    let history_window = HistoryWindow::new(app, broker.history.clone(), runtime.clone());
+    HISTORY_WINDOW.with(|cell| {
+        *cell.borrow_mut() = Some(history_window);
     });
 
     let broker_for_callback = broker.clone();
@@ -177,6 +197,7 @@ fn activate(app: &adw::Application, runtime: tokio::runtime::Handle) -> anyhow::
             TRANSLATION_WINDOW.with(|cell| {
                 if let Some(translation_window) = cell.borrow().as_ref() {
                     translation_window.refresh_provider_combo();
+                    translation_window.refresh_preferences();
                 }
             });
         });

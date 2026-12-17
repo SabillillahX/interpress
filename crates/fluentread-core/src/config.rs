@@ -22,6 +22,8 @@ pub struct AppConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GeneralConfig {
+    #[serde(default = "default_source_language")]
+    pub source_language: String,
     pub target_language: String,
     pub auto_detect_source: bool,
     pub start_on_login: bool,
@@ -50,10 +52,15 @@ pub struct TranslationConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProviderConfig {
+    #[serde(skip)]
     pub api_key: Option<String>, // Stored in keyring, not here
     pub endpoint: Option<String>,
     pub model: Option<String>,
     pub enabled: bool,
+}
+
+fn default_source_language() -> String {
+    "auto".to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -175,6 +182,7 @@ impl Default for AppConfig {
 
         Self {
             general: GeneralConfig {
+                source_language: default_source_language(),
                 target_language: "en".to_string(),
                 auto_detect_source: true,
                 start_on_login: false,
@@ -393,5 +401,40 @@ impl TargetLanguage {
 
     pub fn from_code(code: &str) -> Option<Self> {
         Self::all().into_iter().find(|l| l.code == code)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_source_language_defaults_to_auto() {
+        let mut value = serde_json::to_value(AppConfig::default()).unwrap();
+        value["general"]
+            .as_object_mut()
+            .unwrap()
+            .remove("source_language");
+
+        let config: AppConfig = serde_json::from_value(value).unwrap();
+
+        assert_eq!(config.general.source_language, "auto");
+    }
+
+    #[test]
+    fn provider_api_keys_are_never_serialized() {
+        let mut config = AppConfig::default();
+        config
+            .translation
+            .providers
+            .get_mut("deepl")
+            .unwrap()
+            .api_key = Some("must-not-be-written".to_string());
+
+        let serialized = toml::to_string(&config).unwrap();
+        assert!(!serialized.contains("must-not-be-written"));
+
+        let loaded: AppConfig = toml::from_str(&serialized).unwrap();
+        assert_eq!(loaded.translation.providers["deepl"].api_key, None);
     }
 }

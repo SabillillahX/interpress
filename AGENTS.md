@@ -1154,6 +1154,20 @@ milestone changes.
   Configuration and       ✅ **Working**          TOML + keyring (oo7)
   credentials                                  Persists across restarts
 
+  Milestone 4: reliability ✅ **Implemented**     Preferences, provider toggles,
+  and persistence          (2026-12-17)           keyring, SQLite history, retries,
+                                                  cancellation cleanup covered by
+                                                  tests. Workspace check/tests,
+                                                  release build and GTK startup
+                                                  passed. Interactive UI CRUD and
+                                                  live API translation remain
+                                                  unverified.
+
+  Credential handling      ✅ **Keyring-managed**  TOML excludes keys; unavailable
+                                                  keyring has no plaintext fallback.
+                                                  `.env` auto-import was removed;
+                                                  save credentials in Settings.
+
   Native packaging        Deferred until app      Ubuntu first
                           foundation works        
 

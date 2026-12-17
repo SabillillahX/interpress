@@ -11,6 +11,39 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::RwLock;
 
+const PROVIDER_FALLBACK_ORDER: [&str; 5] = ["deepl", "google", "microsoft", "deeplx", "mymemory"];
+
+fn select_provider(registry: &ProviderRegistry, preferred: &str) -> Option<String> {
+    if matches!(
+        registry.provider_status(preferred),
+        fluentread_providers::ProviderStatus::Ready
+    ) {
+        return Some(preferred.to_string());
+    }
+
+    PROVIDER_FALLBACK_ORDER
+        .into_iter()
+        .find(|name| {
+            matches!(
+                registry.provider_status(name),
+                fluentread_providers::ProviderStatus::Ready
+            )
+        })
+        .map(str::to_string)
+        .or_else(|| {
+            registry
+                .get(preferred)
+                .map(|provider| provider.name().to_string())
+        })
+        .or_else(|| {
+            PROVIDER_FALLBACK_ORDER.into_iter().find_map(|name| {
+                registry
+                    .get(name)
+                    .map(|provider| provider.name().to_string())
+            })
+        })
+}
+
 // Extension for AppConfig
 trait AppConfigExt {
     fn cache_config(&self) -> CacheConfig;
@@ -91,7 +124,10 @@ impl ServiceBroker {
 
     pub async fn initialize_providers(&self) -> CoreResult<()> {
         let app_config = self.config.get();
+        self.translation_broker
+            .set_retry_count(app_config.translation.retry_count);
         let mut registry = self.registry.write().await;
+        *registry = ProviderRegistry::new();
 
         for (name, core_provider_config) in &app_config.translation.providers {
             if !core_provider_config.enabled {
@@ -100,7 +136,17 @@ impl ServiceBroker {
 
             // Fetch API key from keyring (not from config)
             // Some providers (like MyMemory) don't require API keys
-            let api_key = self.config.get_provider_api_key(name).await?;
+            let api_key = match self.config.get_provider_api_key(name).await {
+                Ok(api_key) => api_key,
+                Err(error) => {
+                    tracing::warn!(
+                        provider = name,
+                        error = %error,
+                        "Could not read provider credentials; provider will be unconfigured"
+                    );
+                    None
+                }
+            };
 
             // Convert core ProviderConfig to provider ProviderConfig
             // Register ALL enabled providers regardless of API key status
@@ -136,10 +182,18 @@ impl ServiceBroker {
             registry.register_with_config(provider, provider_config);
         }
 
-        // Auto/Default is intentionally pinned to DeepL; it must not silently
-        // switch to another provider when DeepL is unavailable.
-        if registry.get("deepl").is_some() {
-            registry.set_default("deepl")?;
+        let selected_provider = select_provider(&registry, &app_config.translation.provider);
+        if let Some(selected_provider) = selected_provider.as_deref() {
+            registry.set_default(selected_provider)?;
+        }
+        drop(registry);
+
+        if let Some(selected_provider) = selected_provider {
+            if selected_provider != app_config.translation.provider {
+                self.config.update(|config| {
+                    config.translation.provider = selected_provider;
+                })?;
+            }
         }
 
         Ok(())
@@ -147,5 +201,71 @@ impl ServiceBroker {
 
     pub fn get_translation_client(&self) -> Arc<TranslationClient> {
         self.translation_client.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fluentread_providers::{
+        deepl::DeepLProvider, mymemory::MyMemoryProvider, provider::ProviderConfig, ProviderStatus,
+    };
+
+    fn provider_config(
+        name: &str,
+        api_key: Option<&str>,
+    ) -> fluentread_providers::provider::ProviderConfig {
+        ProviderConfig {
+            name: name.to_string(),
+            api_key: api_key.map(str::to_string),
+            endpoint: None,
+            model: None,
+            enabled: true,
+            custom_params: HashMap::new(),
+        }
+    }
+
+    #[test]
+    fn falls_back_to_a_ready_provider_when_saved_provider_is_unconfigured() {
+        let mut registry = ProviderRegistry::new();
+        let deepl_config = provider_config("deepl", None);
+        registry.register_with_config(
+            Arc::new(DeepLProvider::new(&deepl_config).unwrap()),
+            deepl_config,
+        );
+        let mymemory_config = provider_config("mymemory", None);
+        registry.register_with_config(
+            Arc::new(MyMemoryProvider::new(&mymemory_config).unwrap()),
+            mymemory_config,
+        );
+
+        assert!(matches!(
+            registry.provider_status("deepl"),
+            ProviderStatus::Unconfigured { .. }
+        ));
+        assert_eq!(
+            select_provider(&registry, "deepl"),
+            Some("mymemory".to_string())
+        );
+    }
+
+    #[test]
+    fn preserves_saved_provider_when_it_is_ready() {
+        let mut registry = ProviderRegistry::new();
+        let deepl_config = provider_config("deepl", Some("fake-test-key"));
+        registry.register_with_config(
+            Arc::new(DeepLProvider::new(&deepl_config).unwrap()),
+            deepl_config,
+        );
+        let mymemory_config = provider_config("mymemory", None);
+        registry.register_with_config(
+            Arc::new(MyMemoryProvider::new(&mymemory_config).unwrap()),
+            mymemory_config,
+        );
+
+        assert_eq!(
+            select_provider(&registry, "deepl"),
+            Some("deepl".to_string())
+        );
     }
 }
